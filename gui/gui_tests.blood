@@ -168,7 +168,10 @@ priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.
     sync_tables(mut h.model)
     h.redraw()
     assert h.model.core.dialog == .ConfirmRemove
+    // Advance fade_enter so Blood emits hit targets for the modal's buttons (alpha > 0).
+    assert h.settle(60)
     click_and_pump(mut h, "root/confirm-remove/place/panel/actions/confirm/action")
+    assert h.model.core.dialog == .None
     assert h.model.core.library.profiles.is_empty()
 }
 
