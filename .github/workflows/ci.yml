@@ -21,10 +21,19 @@ jobs:
         include:
           - target: windows-x64
             os: windows-2025
-            exe: ".exe"
+            artifacts: |
+              dist/rommue.exe
+              dist/rommue-cli.exe
           - target: linux-x64
             os: ubuntu-24.04
-            exe: ""
+            artifacts: |
+              dist/rommue
+              dist/rommue-cli
+          - target: macos-arm64
+            os: macos-15
+            artifacts: |
+              dist/Rommue-macos.zip
+              dist/rommue-cli
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -44,6 +53,13 @@ jobs:
             libxkbcommon-dev libharfbuzz-dev libfreetype-dev libfontconfig1-dev \
             fonts-dejavu-core mesa-vulkan-drivers libvulkan1 vulkan-tools \
             xvfb xauth libwayland-bin wayland-protocols dbus-x11 p7zip-full
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          # Without 7-Zip the end-to-end tests return early and still pass.
+          command -v 7z >/dev/null 2>&1 || brew install sevenzip
+          7z i | head -n 3
 
       - name: Install Blood toolchain
         run: python .github/scripts/setup-blood.py
@@ -68,6 +84,18 @@ jobs:
           blood build gui.main -o dist/rommue
           blood build romcli.main -o dist/rommue-cli
 
+      - name: Check, test, and build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          blood --version
+          blood pkg fetch
+          blood load .
+          blood check
+          blood lint || true
+          blood test
+          ./build-macos.sh
+
       - name: Check, test, and build (Windows)
         if: runner.os == 'Windows'
         shell: cmd
@@ -89,10 +117,30 @@ jobs:
         run: |
           import os, pathlib, shutil, subprocess, tempfile, zlib
 
+          import sys
+
           exe = "dist/rommue-cli.exe" if os.name == "nt" else "dist/rommue-cli"
-          gui = "dist/rommue.exe" if os.name == "nt" else "dist/rommue"
+          if os.name == "nt":
+              gui = "dist/rommue.exe"
+          elif sys.platform == "darwin":
+              gui = "dist/Rommue.app/Contents/MacOS/rommue"
+          else:
+              gui = "dist/rommue"
           assert pathlib.Path(exe).is_file(), f"Missing {exe}"
           assert pathlib.Path(gui).is_file(), f"Missing {gui}"
+
+          # The end-to-end tests skip themselves without 7-Zip; make sure blood test really ran them.
+          seven_zip = [
+              os.path.join(os.environ.get("ProgramFiles", ""), "7-Zip", "7z.exe"),
+              "/usr/bin/7z", "/usr/local/bin/7z", "/opt/homebrew/bin/7z",
+          ]
+          assert any(pathlib.Path(p).is_file() for p in seven_zip), "7-Zip not found: end-to-end tests were skipped"
+
+          if sys.platform == "darwin":
+              res = subprocess.run(["codesign", "--verify", "--strict", "dist/Rommue.app"], capture_output=True, text=True)
+              assert res.returncode == 0, f"Rommue.app signature: {res.stderr}"
+              assert pathlib.Path("dist/Rommue.app/Contents/Resources/rommue.icns").is_file(), "Missing app icon"
+              print("Verified Rommue.app signature and icon")
 
           if os.name == "nt":
               import ctypes
@@ -170,7 +218,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rommue-${{ matrix.target }}
-          path: |
-            dist/rommue${{ matrix.exe }}
-            dist/rommue-cli${{ matrix.exe }}
+          path: ${{ matrix.artifacts }}
           if-no-files-found: error
