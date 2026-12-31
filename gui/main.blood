@@ -5,10 +5,8 @@ priv const WINDOW_W: f32 = 1280.0
 priv const WINDOW_H: f32 = 760.0
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, ui.desktop.DesktopSys } {
-        provide { ui.desktop.Host.Live } {
-            start(std.os.args())
-        }
+    provide { std.sys.Host, ui.WindowHost, DialogSys } {
+        start(std.os.args())
     }
 }
 
@@ -19,39 +17,6 @@ priv fn argument(args: Vec<str>, name: str) -> str {
         }
     }
     ""
-}
-
-/// Runs a native file dialog, falling back to typing the path where there is none.
-priv fn choose(mut g: Gui, purpose: app.Purpose, move options: ui.desktop.OpenFileOptions) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.desktop.Host } {
-    let failed: bool = false
-    let chosen: Option<Vec<str>> = Option.None
-    try {
-        chosen = ui.desktop.open_files(options)?
-    } catch {
-        _error => { failed = true },
-    }
-    if failed {
-        app.update(mut g.core, app.Msg.PickerUnavailable { purpose })
-    } else if chosen is .Some(paths) {
-        if !paths.is_empty() {
-            app.update(mut g.core, app.Msg.PathChosen { purpose, path: paths[0].clone() })
-        }
-    }
-}
-
-priv fn choose_target(mut g: Gui, purpose: app.Purpose, move options: ui.desktop.SaveFileOptions) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.desktop.Host } {
-    let failed: bool = false
-    let chosen: Option<str> = Option.None
-    try {
-        chosen = ui.desktop.save_file(options)?
-    } catch {
-        _error => { failed = true },
-    }
-    if failed {
-        app.update(mut g.core, app.Msg.PickerUnavailable { purpose })
-    } else if chosen is .Some(path) {
-        app.update(mut g.core, app.Msg.PathChosen { purpose, path: path.clone() })
-    }
 }
 
 priv fn open_folder(path: str) needs { std.sys.Process } {
@@ -72,7 +37,7 @@ priv fn open_folder(path: str) needs { std.sys.Process } {
 }
 
 /// True when something was asked of the toolkit.
-priv fn run_effects(mut g: Gui, sh: ui.Window) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost, ui.desktop.Host } {
+priv fn run_effects(mut g: Gui, sh: ui.Window) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost, DialogSys } {
     let effects: Vec<app.Effect> = app.take_effects(mut g.core)
     if effects.is_empty() {
         return false
@@ -80,13 +45,13 @@ priv fn run_effects(mut g: Gui, sh: ui.Window) -> bool needs { std.sys.Fs, std.s
     for effect in effects {
         match effect {
             .PickFile { purpose, title, extensions } => {
-                choose(mut g, purpose, ui.desktop.OpenFileOptions { title: .Some(title.clone()), allowed_extensions: extensions.clone() })
+                pick_open_file(mut g, purpose, title, extensions)
             },
             .PickFolder { purpose, title } => {
-                choose(mut g, purpose, ui.desktop.OpenFileOptions { title: .Some(title.clone()), can_choose_files: false, can_choose_directories: true })
+                pick_folder(mut g, purpose, title)
             },
             .PickSavePath { purpose, title, suggested } => {
-                choose_target(mut g, purpose, ui.desktop.SaveFileOptions { title: .Some(title.clone()), default_name: .Some(suggested.clone()) })
+                pick_save_file(mut g, purpose, title, suggested)
             },
             .CopyText { text } => {
                 let _ = sh.clipboard_write(text)
@@ -98,7 +63,7 @@ priv fn run_effects(mut g: Gui, sh: ui.Window) -> bool needs { std.sys.Fs, std.s
     true
 }
 
-priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, ui.WindowHost, ui.desktop.Host } {
+priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, ui.WindowHost, DialogSys } {
     let data: str = rom.resolve_data_dir(argument(args, "--data"))
     let g: Gui = new_gui(app.new_state(data))
     let sh = ui.Window.open(WINDOW_W, WINDOW_H, "${app.APP_NAME} ${app.APP_VERSION}", ui.tokens.Theme.Light, ui.SurfaceMode.Standard {})
