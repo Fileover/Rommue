@@ -1,6 +1,6 @@
 /// Native file/folder dialog FFI wrapper, avoiding upstream `ui.desktop` (Blood issue #214).
-/// Windows uses Win32 COM (`native/dialogs_win.c`); Linux/macOS return `-1` so Rommue falls back
-/// to its in-app `PathInput` modal.
+/// Windows uses Win32 COM (`native/dialogs_win.c`), macOS uses NSOpenPanel/NSSavePanel
+/// (`native/dialogs_mac.m`); Linux returns `-1` so Rommue falls back to its in-app `PathInput` modal.
 namespace gui
 
 priv const DIALOG_MODE_OPEN_FILE: u32 = 0u32
