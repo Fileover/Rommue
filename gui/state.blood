@@ -98,7 +98,8 @@ priv fn column_sizing(table: app.Table, idx: u64) -> ui.Sizing {
             _ => 160.0,
         },
         .Statistics => match idx {
-            1 | 2 | 3 | 4 => 98.0,
+            1 | 2 | 3 => 98.0,
+            4 => 116.0,
             _ => 88.0,
         },
         _ => std.f32.clamp(raw, 80.0, 260.0),

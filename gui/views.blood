@@ -466,8 +466,8 @@ priv fn draw_statistics_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) 
                     show_value: true,
                 })
                 v.col("bars", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-                    poraui.progress_bar(mut v, "sets-bar", "By sets (${app.percent_of(have_sets, total_sets)}%)", .Some(set_pct), t, poraui.Progress { width: 360.0, color: .Success })
-                    poraui.progress_bar(mut v, "roms-bar", "By ROMs (${app.percent_of(have_roms, total_roms)}%)", .Some(rom_pct), t, poraui.Progress { width: 360.0, color: .Accent })
+                    poraui.progress_bar(mut v, "sets-bar", "By sets", .Some(set_pct), t, poraui.Progress { width: 360.0, color: .Success })
+                    poraui.progress_bar(mut v, "roms-bar", "By ROMs", .Some(rom_pct), t, poraui.Progress { width: 360.0, color: .Accent })
                 }
             }
         }
