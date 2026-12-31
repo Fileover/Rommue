@@ -366,6 +366,25 @@ void rommue_drop_detach(void) {
     }
 }
 
+static void apply_window_icon(HWND hwnd) {
+    HINSTANCE hinst = GetModuleHandleW(NULL);
+    if (hinst == NULL) {
+        return;
+    }
+    int big_w = GetSystemMetrics(SM_CXICON);
+    int big_h = GetSystemMetrics(SM_CYICON);
+    int small_w = GetSystemMetrics(SM_CXSMICON);
+    int small_h = GetSystemMetrics(SM_CYSMICON);
+    HICON hbig = (HICON)LoadImageW(hinst, MAKEINTRESOURCEW(1), IMAGE_ICON, big_w, big_h, LR_SHARED);
+    HICON hsmall = (HICON)LoadImageW(hinst, MAKEINTRESOURCEW(1), IMAGE_ICON, small_w, small_h, LR_SHARED);
+    if (hbig != NULL) {
+        (void)SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hbig);
+    }
+    if (hsmall != NULL) {
+        (void)SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hsmall);
+    }
+}
+
 int32_t rommue_drop_attach(uint64_t host_handle) {
     if (host_handle == 0uLL) {
         return 0;
@@ -374,6 +393,7 @@ int32_t rommue_drop_attach(uint64_t host_handle) {
     if (hwnd == NULL || !IsWindow(hwnd)) {
         return 0;
     }
+    apply_window_icon(hwnd);
     AcquireSRWLockExclusive(&g_drop_lock);
     if (g_drop_hwnd == hwnd && g_drop_prev_proc != NULL) {
         ReleaseSRWLockExclusive(&g_drop_lock);
