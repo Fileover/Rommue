@@ -79,9 +79,12 @@ priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.
     settle_jobs(mut h)
     assert h.model.core.library.profiles[0].fixable_roms == 1
     assert h.model.core.scan_dialog.plan.is_some()
-    app.update(mut h.model.core, app.Msg.Run { command: .ShowLog })
-    sync_tables(mut h.model)
-    h.redraw()
+    // Ensure Log view is open (finish_scan may open it automatically when fixes are found).
+    if !h.model.core.scan_dialog.show_log {
+        app.update(mut h.model.core, app.Msg.Run { command: .ShowLog })
+        sync_tables(mut h.model)
+        h.redraw()
+    }
     assert h.model.core.scan_dialog.show_log
     assert h.model.tables[table_index(.Log)].total() >= 2
     app.update(mut h.model.core, app.Msg.Run { command: .FixFound })
