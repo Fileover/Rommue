@@ -11,6 +11,7 @@ A ROM set manager in the [Blood](https://github.com/anomalyco/blood) language, m
 | Navigator, Updater | Buttons shown, disabled |
 | Community | Not included |
 | Linux x86-64 | Built and exercised |
+| macOS 15+ Apple Silicon | Built, tested and packaged as `Rommue.app`. Intel is cross-compiled (`--universal`) and untested |
 | Windows 10/11 x86-64 | **Not verified.** Compiles to Windows LLVM IR; never linked or run there. Blood itself calls Windows experimental |
 
 ## Build on Windows
@@ -28,6 +29,26 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Version 0.0.30
 # open a new window, then in this folder:
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
+
+## Build on macOS
+
+Requirements:
+
+- Apple Silicon Mac with macOS 15 or newer and Xcode Command Line Tools 16.3+ (`xcode-select --install`)
+- [7-Zip](https://www.7-zip.org/), used at run time for 7z/RAR and for writing archives: `brew install sevenzip`
+- Blood, installed with its official script below; `blood` then uses the version pinned in `workspace.blood`
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh | sh
+export PATH="$HOME/.blood/bin:$PATH"   # add this line to ~/.zshrc to keep it
+./build-macos.sh                       # dist/Rommue.app, dist/rommue-cli, dist/Rommue-macos.zip
+./build-macos.sh --universal           # also includes an Intel build (cross-compiled, untested)
+blood test
+```
+
+The app is signed ad hoc, so it runs on the Mac that built it. To give it to others, set
+`CODESIGN_IDENTITY` to a Developer ID identity before building, then notarize the zip.
+`Rommue.app` keeps its data in `~/Library/Application Support/Rommue`.
 
 ## Build on Linux
 
