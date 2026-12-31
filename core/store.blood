@@ -131,7 +131,26 @@ pub fn exe_data_dir(exe_path: str) -> str {
     }
 }
 
-/// `--data`, then ROMMUE_DATA, then a portable `data` folder next to the executable.
+/// True when `exe_path` is the program of a macOS app bundle (`X.app/Contents/MacOS/<exe>`).
+pub fn in_app_bundle(exe_path: str) -> bool {
+    let marker: str = ".app/Contents/MacOS/"
+    if (try exe_path.find(marker)) is .Ok(at) {
+        let rest: str = exe_path[at + marker.len()..].clone()
+        if rest.is_empty() {
+            return false
+        }
+        return !((try rest.find("/")) is .Ok(_))
+    }
+    false
+}
+
+/// `~/Library/Application Support/Rommue` for `home`.
+pub fn app_support_data_dir(home: str) -> str {
+    join_path(join_path(join_path(home, "Library"), "Application Support"), "Rommue")
+}
+
+/// `--data`, then ROMMUE_DATA, then `~/Library/Application Support/Rommue` when running from a
+/// macOS app bundle, then a portable `data` folder next to the executable.
 pub fn resolve_data_dir(argument: str) -> str needs { std.sys.Env, std.sys.Process } {
     if !argument.is_empty() {
         return argument.clone()
@@ -144,6 +163,15 @@ pub fn resolve_data_dir(argument: str) -> str needs { std.sys.Env, std.sys.Proce
     try {
         let exe: str = std.sys.Process.self_path()?
         if !exe.is_empty() {
+            // Inside a bundle the executable's folder is signed, replaced on update, and
+            // read-only when macOS translocates the app.
+            if std.os.macos() && in_app_bundle(exe) {
+                if std.sys.Env.var("HOME") is .Some(home) {
+                    if !home.is_empty() {
+                        return app_support_data_dir(home)
+                    }
+                }
+            }
             return exe_data_dir(exe)
         }
     } catch {
