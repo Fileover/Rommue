@@ -28,6 +28,8 @@
 
 #define MAX_FILTERS 16u
 
+extern void *ui_win_hwnd_for_host(uint64_t host);
+
 static wchar_t *utf8_to_wide(const uint8_t *src, uint64_t len) {
     if (src == NULL || len == 0u || len > 32768u) {
         return NULL;
@@ -231,4 +233,30 @@ int32_t rommue_pick_path(
         CoUninitialize();
     }
     return rc;
+}
+
+void rommue_apply_window_icon(uint64_t host_handle) {
+    if (host_handle == 0uLL) {
+        return;
+    }
+    HWND hwnd = (HWND)ui_win_hwnd_for_host(host_handle);
+    if (hwnd == NULL || !IsWindow(hwnd)) {
+        return;
+    }
+    HINSTANCE hinst = GetModuleHandleW(NULL);
+    if (hinst == NULL) {
+        return;
+    }
+    int big_w = GetSystemMetrics(SM_CXICON);
+    int big_h = GetSystemMetrics(SM_CYICON);
+    int small_w = GetSystemMetrics(SM_CXSMICON);
+    int small_h = GetSystemMetrics(SM_CYSMICON);
+    HICON hbig = (HICON)LoadImageW(hinst, MAKEINTRESOURCEW(1), IMAGE_ICON, big_w, big_h, LR_SHARED);
+    HICON hsmall = (HICON)LoadImageW(hinst, MAKEINTRESOURCEW(1), IMAGE_ICON, small_w, small_h, LR_SHARED);
+    if (hbig != NULL) {
+        (void)SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hbig);
+    }
+    if (hsmall != NULL) {
+        (void)SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hsmall);
+    }
 }

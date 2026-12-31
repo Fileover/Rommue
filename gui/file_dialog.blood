@@ -18,6 +18,8 @@ pub extern service DialogSys {
         mut out_buf: [u8],
         mut out_len: u64,
     ) -> i32 = "rommue_pick_path"
+    @target(os = "windows", os = "linux", os = "macos")
+    fn apply_window_icon(host_handle: u64) = "rommue_apply_window_icon"
 }
 
 priv fn join_exts(extensions: Vec<str>) -> str {
@@ -68,4 +70,8 @@ pub fn pick_folder(mut g: Gui, purpose: app.Purpose, title: str) needs { std.sys
 
 pub fn pick_save_file(mut g: Gui, purpose: app.Purpose, title: str, suggested: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, DialogSys } {
     invoke_picker(mut g, purpose, DIALOG_MODE_SAVE_FILE, title, suggested, "")
+}
+
+pub fn apply_window_icon(host: u64) needs { DialogSys } {
+    DialogSys.apply_window_icon(host)
 }

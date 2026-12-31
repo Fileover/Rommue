@@ -53,8 +53,7 @@ Replaced and unneeded archives are moved to the backup folder, never deleted. A 
 the backup or data folder is skipped by the scan. *Rebuild from path* takes missing ROMs from
 another folder and does not modify the files there. Run the first fix on a copy of your collection.
 
-Data folder, first match wins: `--data DIR`, `ROMMUE_DATA`, a `rommue-data` folder in the current
-directory (portable mode), `%APPDATA%\Rommue`, `~/.local/share/rommue`.
+Data folder, first match wins: `--data DIR`, `ROMMUE_DATA`, or a portable `data` folder next to the executable (`<exe_dir>/data`).
 
 Command line:
 

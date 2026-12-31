@@ -81,15 +81,37 @@ jobs:
           blood test || exit /b 1
           if not exist dist mkdir dist
           blood build gui.main -o dist\rommue.exe || exit /b 1
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\scripts\embed-icon.ps1 -Exe dist\rommue.exe -Icon assets\icon-01-512.ico || exit /b 1
           blood build romcli.main -o dist\rommue-cli.exe || exit /b 1
 
       - name: CLI smoke test
         shell: python
         run: |
-          import os, pathlib, subprocess, tempfile, zlib
+          import os, pathlib, shutil, subprocess, tempfile, zlib
 
           exe = "dist/rommue-cli.exe" if os.name == "nt" else "dist/rommue-cli"
+          gui = "dist/rommue.exe" if os.name == "nt" else "dist/rommue"
           assert pathlib.Path(exe).is_file(), f"Missing {exe}"
+          assert pathlib.Path(gui).is_file(), f"Missing {gui}"
+
+          if os.name == "nt":
+              import ctypes
+              u32 = ctypes.windll.user32
+              u32.PrivateExtractIconsW.argtypes = [
+                  ctypes.c_wchar_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                  ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint32),
+                  ctypes.c_uint32, ctypes.c_uint32,
+              ]
+              u32.PrivateExtractIconsW.restype = ctypes.c_uint32
+              u32.DestroyIcon.argtypes = [ctypes.c_void_p]
+              for sz in (16, 32, 48, 256):
+                  hi = ctypes.c_void_p()
+                  iid = ctypes.c_uint32()
+                  n = u32.PrivateExtractIconsW(str(pathlib.Path(gui).resolve()), 0, sz, sz, ctypes.byref(hi), ctypes.byref(iid), 1, 0)
+                  assert n == 1 and hi.value, f"Missing embedded Windows icon ({sz}x{sz}) in {gui}"
+                  u32.DestroyIcon(hi)
+              print(f"Verified embedded Windows icon in {gui}")
+
           data_bytes = b"alpha smoke data"
           crc = f"{zlib.crc32(data_bytes) & 0xFFFFFFFF:08x}"
           dat_xml = (
@@ -106,6 +128,21 @@ jobs:
               roms.mkdir()
               (roms / "wrong.bin").write_bytes(data_bytes)
               store = root / "data"
+
+              portable_dir = root / "portable"
+              portable_dir.mkdir()
+              portable_cli = portable_dir / pathlib.Path(exe).name
+              shutil.copy2(exe, portable_cli)
+              pres = subprocess.run(
+                  [str(portable_cli), "import", str(dat)],
+                  cwd=str(root),
+                  text=True,
+                  capture_output=True,
+              )
+              assert pres.returncode == 0, f"Portable CLI failed: {pres.stderr}"
+              portable_lib = portable_dir / "data" / "library.json"
+              assert portable_lib.is_file(), f"Expected portable library at {portable_lib}"
+              print(f"Verified portable data dir at {portable_lib}")
 
               def run_cli(*args):
                   res = subprocess.run(

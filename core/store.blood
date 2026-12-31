@@ -116,9 +116,23 @@ pub fn delete_profile(data_dir: str, id: u64) needs { std.sys.Fs } fails { std.s
     }
 }
 
-/// `--data`, then ROMMUE_DATA, then a "rommue-data" folder in the current directory (portable
-/// mode), then the user's application data folder.
-pub fn resolve_data_dir(argument: str) -> str needs { std.sys.Fs, std.sys.Env } {
+/// Returns the portable `data` folder adjacent to `exe_path`.
+pub fn exe_data_dir(exe_path: str) -> str {
+    let cleaned: str = exe_path.clone()
+    if std.os.windows() && cleaned.starts_with("\\\\?\\") && !cleaned.starts_with("\\\\?\\UNC\\") {
+        cleaned = cleaned[4..].clone()
+    }
+    let flavor: std.path.PathFlavor = std.path.host_flavor()
+    let dir: str = std.path.parent_in(flavor, cleaned) ?? ""
+    if !dir.is_empty() {
+        std.path.join_in(flavor, dir, "data")
+    } else {
+        "data"
+    }
+}
+
+/// `--data`, then ROMMUE_DATA, then a portable `data` folder next to the executable.
+pub fn resolve_data_dir(argument: str) -> str needs { std.sys.Env, std.sys.Process } {
     if !argument.is_empty() {
         return argument.clone()
     }
@@ -127,16 +141,15 @@ pub fn resolve_data_dir(argument: str) -> str needs { std.sys.Fs, std.sys.Env } 
             return dir.clone()
         }
     }
-    if (std.sys.Fs.exists("rommue-data") ?? false) {
-        return "rommue-data"
+    try {
+        let exe: str = std.sys.Process.self_path()?
+        if !exe.is_empty() {
+            return exe_data_dir(exe)
+        }
+    } catch {
+        std.sys.IoError { .. } => { return "data" },
     }
-    if std.sys.Env.var("APPDATA") is .Some(dir) {
-        return join_path(dir, "Rommue")
-    }
-    if std.sys.Env.var("HOME") is .Some(dir) {
-        return join_path(dir, ".local/share/rommue")
-    }
-    "rommue-data"
+    "data"
 }
 
 /// The local date and time, for the "Added" and "Last Scan" columns.

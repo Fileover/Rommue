@@ -23,3 +23,7 @@ int32_t rommue_pick_path(
     }
     return -1;
 }
+
+void rommue_apply_window_icon(uint64_t host_handle) {
+    (void)host_handle;
+}

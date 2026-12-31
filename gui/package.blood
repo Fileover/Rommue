@@ -6,7 +6,7 @@ Package {
     entry: "gui.main"
     caps: [.Fs, .Process, .Env, .Clock, .Random, .Stdio]
     ffi: Ffi {
-        symbols: ["rommue_pick_path"]
+        symbols: ["rommue_pick_path", "rommue_apply_window_icon"]
         windows: Link {
             c_sources: ["native/dialogs_win.c"]
             c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]

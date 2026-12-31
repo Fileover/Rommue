@@ -11,4 +11,5 @@ foreach ($target in @{ Module = 'gui.main'; Exe = 'rommue.exe' }, @{ Module = 'r
     blood build $target.Module -o "dist\$($target.Exe)"
     if ($LASTEXITCODE -ne 0) { throw "Build failed: $($target.Module)" }
 }
+& "$PSScriptRoot\.github\scripts\embed-icon.ps1" -Exe 'dist\rommue.exe' -Icon 'assets\icon-01-512.ico'
 Write-Host 'Done: dist\rommue.exe and dist\rommue-cli.exe'

@@ -71,6 +71,7 @@ priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Pro
         std.sys.Stdio.eprintln("rommue: could not open a window")
         return 2u8
     }
+    apply_window_icon(sh.host_handle())
     let w: ui.Scene<Event> = ui.Scene.open<Event>(4096, WINDOW_W, WINDOW_H)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText { advance: 7.0 }

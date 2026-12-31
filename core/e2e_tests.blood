@@ -289,3 +289,20 @@ test "folders listed twice or inside each other are read once" {
         repeated_folders(temp.path())?
     }
 }
+
+test "portable data dir resolves beside executable" {
+    provide { std.sys.Host } {
+        assert resolve_data_dir("/custom/data") == "/custom/data"
+        if std.os.windows() {
+            let win_data: str = exe_data_dir("\\\\?\\C:\\Tools\\Rommue\\rommue.exe")
+            assert same_path(win_data, "C:\\Tools\\Rommue\\data")
+            let plain_data: str = exe_data_dir("C:\\Tools\\Rommue\\rommue.exe")
+            assert same_path(plain_data, "C:\\Tools\\Rommue\\data")
+        } else {
+            assert exe_data_dir("/opt/rommue/rommue") == "/opt/rommue/data"
+        }
+        assert exe_data_dir("rommue") == "data"
+        let resolved: str = resolve_data_dir("")
+        assert base_name(resolved) == "data" || std.sys.Env.var("ROMMUE_DATA").is_some()
+    }
+}
