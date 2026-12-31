@@ -1,0 +1,71 @@
+/// Native file/folder dialog FFI wrapper, avoiding upstream `ui.desktop` (Blood issue #214).
+/// Windows uses Win32 COM (`native/dialogs_win.c`); Linux/macOS return `-1` so Rommue falls back
+/// to its in-app `PathInput` modal.
+namespace gui
+
+priv const DIALOG_MODE_OPEN_FILE: u32 = 0u32
+priv const DIALOG_MODE_PICK_FOLDER: u32 = 1u32
+priv const DIALOG_MODE_SAVE_FILE: u32 = 2u32
+priv const DIALOG_BUF_CAP: u64 = 32768u64
+
+pub extern service DialogSys {
+    @target(os = "windows", os = "linux", os = "macos")
+    fn pick_path(
+        mode: u32,
+        title: [u8],
+        default_name: [u8],
+        exts_nl: [u8],
+        mut out_buf: [u8],
+        mut out_len: u64,
+    ) -> i32 = "rommue_pick_path"
+}
+
+priv fn join_exts(extensions: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..extensions.len() {
+        if i > 0 {
+            out = "$out\n"
+        }
+        out = "$out${extensions[i]}"
+    }
+    out
+}
+
+priv fn invoke_picker(
+    mut g: Gui,
+    purpose: app.Purpose,
+    mode: u32,
+    title: str,
+    default_name: str,
+    exts_nl: str,
+) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, DialogSys } {
+    let out: buf<u8> = std.buf.filled<u8>(DIALOG_BUF_CAP, 0u8)
+    let out_len: u64 = 0u64
+    let rc: i32 = {
+        let into: [u8] = std.buf.slice_mut<u8>(mut out, 0u64, DIALOG_BUF_CAP)
+        DialogSys.pick_path(mode, std.bytes.of_str(title), std.bytes.of_str(default_name), std.bytes.of_str(exts_nl), mut into, mut out_len)
+    }
+    if rc == 0 && out_len > 0u64 && out_len <= DIALOG_BUF_CAP {
+        let bytes: [u8] = std.buf.slice<u8>(out, 0u64, out_len)
+        let path: str = std.bytes.to_str(bytes) ?? ""
+        if !path.is_empty() {
+            app.update(mut g.core, app.Msg.PathChosen { purpose, path })
+            return
+        }
+    }
+    if rc < 0 {
+        app.update(mut g.core, app.Msg.PickerUnavailable { purpose })
+    }
+}
+
+pub fn pick_open_file(mut g: Gui, purpose: app.Purpose, title: str, extensions: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, DialogSys } {
+    invoke_picker(mut g, purpose, DIALOG_MODE_OPEN_FILE, title, "", join_exts(extensions))
+}
+
+pub fn pick_folder(mut g: Gui, purpose: app.Purpose, title: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, DialogSys } {
+    invoke_picker(mut g, purpose, DIALOG_MODE_PICK_FOLDER, title, "", "")
+}
+
+pub fn pick_save_file(mut g: Gui, purpose: app.Purpose, title: str, suggested: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, DialogSys } {
+    invoke_picker(mut g, purpose, DIALOG_MODE_SAVE_FILE, title, suggested, "")
+}

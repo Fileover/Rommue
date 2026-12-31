@@ -1,210 +1,157 @@
-/// Icons drawn with triangles and strokes on a 16x16 grid, so no image files are needed.
+/// Icon and semantic status mappings from the toolkit-agnostic `app.Icon` enum to PoraUI.
 namespace gui
 
-@derive(Copy)
-priv struct Pen {
-    k: f32,
-    faded: bool,
-}
-
-priv fn shade(p: Pen, color: u32) -> ui.Color {
-    if p.faded { ui.Color.from_rgb(0xB4B4B4, 1.0) } else { ui.Color.from_rgb(color, 1.0) }
-}
-
-priv fn at(p: Pen, x: f32, y: f32) -> ui.canvas.Pt {
-    ui.canvas.Pt.new(x * p.k, y * p.k)
-}
-
-priv fn tri(mut c: ui.canvas.Ctx, p: Pen, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, color: u32) {
-    c.tri_solid(at(p, ax, ay), at(p, bx, by), at(p, cx, cy), shade(p, color), 0u32)
-}
-
-priv fn block(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32, w: f32, h: f32, color: u32) {
-    tri(mut c, p, x, y, x + w, y, x + w, y + h, color)
-    tri(mut c, p, x, y, x + w, y + h, x, y + h, color)
-}
-
-priv fn stroke(mut c: ui.canvas.Ctx, p: Pen, ax: f32, ay: f32, bx: f32, by: f32, width: f32, color: u32) {
-    c.line(at(p, ax, ay), at(p, bx, by), ui.canvas.StrokeStyle { width: width * p.k, ink: shade(p, color) })
-}
-
-priv fn circle(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32, radius: f32, width: f32, color: u32) {
-    c.arc(at(p, x, y), radius * p.k, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: width * p.k, ink: shade(p, color) })
-}
-
-/// A filled disc: one very thick ring.
-priv fn disc(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32, radius: f32, color: u32) {
-    circle(mut c, p, x, y, radius * 0.5, radius, color)
-}
-
-priv fn sheet(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32, w: f32, h: f32) {
-    block(mut c, p, x, y, w, h, 0x6B7A8F)
-    block(mut c, p, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 0xFFFFFF)
-    stroke(mut c, p, x + 2.5, y + 3.5, x + w - 2.5, y + 3.5, 1.0, 0x3A78C2)
-    stroke(mut c, p, x + 2.5, y + 6.0, x + w - 2.5, y + 6.0, 1.0, 0x3A78C2)
-    stroke(mut c, p, x + 2.5, y + 8.5, x + w - 3.5, y + 8.5, 1.0, 0x3A78C2)
-}
-
-priv fn folder(mut c: ui.canvas.Ctx, p: Pen, body: u32, edge: u32) {
-    block(mut c, p, 1.0, 3.0, 5.5, 2.5, edge)
-    block(mut c, p, 1.0, 4.5, 14.0, 9.5, edge)
-    block(mut c, p, 2.0, 6.0, 12.0, 7.0, body)
-}
-
-priv fn face(mut c: ui.canvas.Ctx, p: Pen, color: u32) {
-    disc(mut c, p, 8.0, 8.0, 7.0, color)
-    disc(mut c, p, 5.6, 6.2, 1.2, 0x222222)
-    disc(mut c, p, 10.4, 6.2, 1.2, 0x222222)
-    stroke(mut c, p, 5.0, 10.0, 6.8, 11.4, 1.2, 0x222222)
-    stroke(mut c, p, 6.8, 11.4, 9.2, 11.4, 1.2, 0x222222)
-    stroke(mut c, p, 9.2, 11.4, 11.0, 10.0, 1.2, 0x222222)
-}
-
-priv fn lens(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32) {
-    disc(mut c, p, x, y, 4.2, 0xBFE0FF)
-    circle(mut c, p, x, y, 4.2, 1.6, 0x2F5D8A)
-    stroke(mut c, p, x + 3.0, y + 3.0, x + 7.0, y + 7.0, 2.4, 0x8A5A2B)
-}
-
-priv fn draw_icon(mut c: ui.canvas.Ctx, p: Pen, icon: app.Icon) {
+/// Returns the Lucide icon name in PoraUI for an `app.Icon`.
+pub fn icon_name(icon: app.Icon) -> Option<poraui.theme.IconName> {
     match icon {
-        .None => {},
-        .Profiles => {
-            sheet(mut c, p, 5.0, 1.0, 9.0, 11.0)
-            sheet(mut c, p, 2.0, 4.0, 9.0, 11.0)
+        .None => .None,
+        .Profiles => .Some(.Layers),
+        .Scanner => .Some(.Search),
+        .Builder => .Some(.Hammer),
+        .Navigator => .Some(.Compass),
+        .Updater => .Some(.RefreshCw),
+        .Statistics => .Some(.ChartColumn),
+        .Settings => .Some(.Settings),
+        .Help => .Some(.CircleHelp),
+        .Open => .Some(.FolderOpen),
+        .Import => .Some(.Import),
+        .NewFolder => .Some(.FolderPlus),
+        .Properties => .Some(.SlidersHorizontal),
+        .Remove => .Some(.Trash2),
+        .Add => .Some(.Plus),
+        .Scan => .Some(.Search),
+        .ScanAll => .Some(.ListChecks),
+        .Rebuild => .Some(.ArchiveRestore),
+        .Fix => .Some(.Wrench),
+        .Report => .Some(.FileText),
+        .FixDat => .Some(.FilePlus),
+        .Folder => .Some(.Folder),
+        .FolderGreen => .Some(.Folder),
+        .FolderYellow => .Some(.Folder),
+        .FolderRed => .Some(.FolderX),
+        .FolderGray => .Some(.Folder),
+        .FaceGreen => .Some(.CircleCheck),
+        .FaceYellow => .Some(.TriangleAlert),
+        .FaceRed => .Some(.CircleX),
+        .FaceGray => .Some(.CircleDashed),
+        .DotGreen => .Some(.CircleCheck),
+        .DotYellow => .Some(.CircleAlert),
+        .DotRed => .Some(.CircleX),
+        .DotGray => .Some(.Circle),
+        .Close => .Some(.X),
+        .Up => .Some(.ChevronUp),
+        .Down => .Some(.ChevronDown),
+        .Save => .Some(.Save),
+        .Hash => .Some(.Hash),
+        .Send => .Some(.Send),
+        .Clear => .Some(.Eraser),
+    }
+}
+
+/// Semantic color tone associated with an `app.Icon`, if any.
+pub fn icon_color(icon: app.Icon) -> poraui.core.Color {
+    match icon {
+        .FolderGreen | .FaceGreen | .DotGreen => .Success,
+        .FolderYellow | .FaceYellow | .DotYellow => .Warning,
+        .FolderRed | .FaceRed | .DotRed => .Danger,
+        _ => .Default,
+    }
+}
+
+/// Human-readable status pill label and semantic tone for table rows.
+pub fn status_badge(table: app.TableId, icon: app.Icon) -> (str, poraui.core.Color) {
+    match table {
+        .Log => match icon {
+            .DotGreen => ("OK", .Success),
+            .DotYellow => ("Warning", .Warning),
+            .DotRed => ("Error", .Danger),
+            _ => ("Info", .Default),
         },
-        .Scanner => { lens(mut c, p, 6.5, 6.5) },
-        .Builder => {
-            stroke(mut c, p, 3.0, 13.0, 10.0, 6.0, 2.6, 0x8A5A2B)
-            stroke(mut c, p, 7.0, 3.0, 13.0, 9.0, 4.0, 0x6B7A8F)
+        .Roms | .BuilderRoms => match icon {
+            .DotGreen => ("Have", .Success),
+            .DotYellow => ("Fixable", .Warning),
+            .DotRed => ("Missing", .Danger),
+            _ => ("Ignored", .Default),
         },
-        .Navigator => {
-            disc(mut c, p, 8.0, 8.0, 7.0, 0xDCEBFA)
-            circle(mut c, p, 8.0, 8.0, 7.0, 1.2, 0x2F5D8A)
-            tri(mut c, p, 11.5, 4.5, 9.2, 9.2, 6.8, 6.8, 0xD13438)
-            tri(mut c, p, 4.5, 11.5, 6.8, 6.8, 9.2, 9.2, 0x3A3A3A)
+        .Sets | .BuilderSets => match icon {
+            .FolderGreen => ("Complete", .Success),
+            .FolderYellow => ("Partial", .Warning),
+            .FolderRed => ("Missing", .Danger),
+            _ => ("Unscanned", .Default),
         },
-        .Updater => {
-            circle(mut c, p, 8.0, 8.0, 6.5, 1.4, 0x2E8B57)
-            stroke(mut c, p, 1.5, 8.0, 14.5, 8.0, 1.0, 0x2E8B57)
-            stroke(mut c, p, 8.0, 1.5, 5.0, 8.0, 1.0, 0x2E8B57)
-            stroke(mut c, p, 5.0, 8.0, 8.0, 14.5, 1.0, 0x2E8B57)
-            stroke(mut c, p, 8.0, 1.5, 11.0, 8.0, 1.0, 0x2E8B57)
-            stroke(mut c, p, 11.0, 8.0, 8.0, 14.5, 1.0, 0x2E8B57)
-        },
-        .Statistics => {
-            block(mut c, p, 2.0, 8.0, 3.0, 6.0, 0x3A78C2)
-            block(mut c, p, 6.5, 2.0, 3.0, 12.0, 0x2E9E4F)
-            block(mut c, p, 11.0, 5.0, 3.0, 9.0, 0xD9822B)
-            stroke(mut c, p, 1.0, 14.5, 15.0, 14.5, 1.2, 0x3A3A3A)
-        },
-        .Settings => {
-            circle(mut c, p, 8.0, 8.0, 4.2, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 8.0, 1.0, 8.0, 3.5, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 8.0, 12.5, 8.0, 15.0, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 1.0, 8.0, 3.5, 8.0, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 12.5, 8.0, 15.0, 8.0, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 3.0, 3.0, 4.8, 4.8, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 11.2, 11.2, 13.0, 13.0, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 13.0, 3.0, 11.2, 4.8, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 4.8, 11.2, 3.0, 13.0, 2.6, 0x5F6B7A)
-        },
-        .Help => {
-            disc(mut c, p, 8.0, 8.0, 7.0, 0x2F6FB5)
-            stroke(mut c, p, 5.8, 6.0, 6.8, 4.4, 1.6, 0xFFFFFF)
-            stroke(mut c, p, 6.8, 4.4, 9.2, 4.4, 1.6, 0xFFFFFF)
-            stroke(mut c, p, 9.2, 4.4, 10.2, 6.0, 1.6, 0xFFFFFF)
-            stroke(mut c, p, 10.2, 6.0, 8.0, 8.4, 1.6, 0xFFFFFF)
-            stroke(mut c, p, 8.0, 8.4, 8.0, 9.4, 1.6, 0xFFFFFF)
-            disc(mut c, p, 8.0, 11.8, 1.1, 0xFFFFFF)
-        },
-        .Open => {
-            folder(mut c, p, 0xFFD666, 0xB8860B)
-            tri(mut c, p, 1.0, 14.0, 4.0, 8.0, 15.0, 8.0, 0xFFE69B)
-        },
-        .Import => {
-            sheet(mut c, p, 6.0, 1.0, 9.0, 12.0)
-            stroke(mut c, p, 1.0, 10.0, 8.0, 10.0, 2.4, 0x2E9E4F)
-            tri(mut c, p, 7.0, 6.5, 11.5, 10.0, 7.0, 13.5, 0x2E9E4F)
-        },
-        .NewFolder => {
-            folder(mut c, p, 0xFFD666, 0xB8860B)
-            stroke(mut c, p, 12.0, 8.0, 12.0, 15.0, 2.4, 0x2E9E4F)
-            stroke(mut c, p, 8.5, 11.5, 15.5, 11.5, 2.4, 0x2E9E4F)
-        },
-        .Properties => { sheet(mut c, p, 2.0, 1.0, 12.0, 14.0) },
-        .Remove => {
-            stroke(mut c, p, 4.0, 4.0, 12.0, 12.0, 2.6, 0xD13438)
-            stroke(mut c, p, 12.0, 4.0, 4.0, 12.0, 2.6, 0xD13438)
-        },
-        .Add => {
-            stroke(mut c, p, 8.0, 3.0, 8.0, 13.0, 2.6, 0x2E9E4F)
-            stroke(mut c, p, 3.0, 8.0, 13.0, 8.0, 2.6, 0x2E9E4F)
-        },
-        .Scan => { lens(mut c, p, 6.5, 6.5) },
-        .ScanAll => {
-            circle(mut c, p, 10.0, 5.0, 3.6, 1.4, 0x6B7A8F)
-            lens(mut c, p, 5.5, 7.5)
-        },
-        .Rebuild => {
-            c.arc(at(p, 8.0, 8.0), 5.5 * p.k, 0.5, 4.8, ui.canvas.StrokeStyle { width: 2.0 * p.k, ink: shade(p, 0x2F6FB5) })
-            tri(mut c, p, 12.0, 2.0, 15.0, 8.0, 9.0, 7.0, 0x2F6FB5)
-        },
-        .Fix => {
-            stroke(mut c, p, 3.0, 13.0, 9.5, 6.5, 3.0, 0x6B7A8F)
-            circle(mut c, p, 11.0, 5.0, 3.0, 2.0, 0x6B7A8F)
-        },
-        .Report => { sheet(mut c, p, 2.0, 1.0, 12.0, 14.0) },
-        .FixDat => {
-            sheet(mut c, p, 2.0, 1.0, 11.0, 13.0)
-            stroke(mut c, p, 12.0, 9.0, 12.0, 15.0, 2.2, 0x2E9E4F)
-            stroke(mut c, p, 9.0, 12.0, 15.0, 12.0, 2.2, 0x2E9E4F)
-        },
-        .Folder => { folder(mut c, p, 0xFFD666, 0xB8860B) },
-        .FolderGreen => { folder(mut c, p, 0x57C36B, 0x1F7A34) },
-        .FolderYellow => { folder(mut c, p, 0xFFD84D, 0xA87C00) },
-        .FolderRed => { folder(mut c, p, 0xF06A6A, 0x9E2A2A) },
-        .FolderGray => { folder(mut c, p, 0xCFCFCF, 0x8A8A8A) },
-        .FaceGreen => { face(mut c, p, 0x57C36B) },
-        .FaceYellow => { face(mut c, p, 0xFFD84D) },
-        .FaceRed => { face(mut c, p, 0xF06A6A) },
-        .FaceGray => { face(mut c, p, 0xC9C9C9) },
-        .DotGreen => { disc(mut c, p, 8.0, 8.0, 5.0, 0x2E9E4F) },
-        .DotYellow => { disc(mut c, p, 8.0, 8.0, 5.0, 0xE0A400) },
-        .DotRed => { disc(mut c, p, 8.0, 8.0, 5.0, 0xD13438) },
-        .DotGray => { disc(mut c, p, 8.0, 8.0, 5.0, 0xB0B0B0) },
-        .Close => {
-            stroke(mut c, p, 4.0, 4.0, 12.0, 12.0, 1.8, 0x3A3A3A)
-            stroke(mut c, p, 12.0, 4.0, 4.0, 12.0, 1.8, 0x3A3A3A)
-        },
-        .Up => { tri(mut c, p, 8.0, 4.0, 13.0, 11.0, 3.0, 11.0, 0x3A3A3A) },
-        .Down => { tri(mut c, p, 3.0, 5.0, 13.0, 5.0, 8.0, 12.0, 0x3A3A3A) },
-        .Save => {
-            block(mut c, p, 2.0, 2.0, 12.0, 12.0, 0x3A5F8A)
-            block(mut c, p, 4.5, 2.0, 7.0, 4.5, 0xD7E3F0)
-            block(mut c, p, 4.0, 9.0, 8.0, 5.0, 0xFFFFFF)
-        },
-        .Hash => {
-            stroke(mut c, p, 6.0, 2.0, 4.5, 14.0, 1.6, 0x3A3A3A)
-            stroke(mut c, p, 11.5, 2.0, 10.0, 14.0, 1.6, 0x3A3A3A)
-            stroke(mut c, p, 2.5, 5.5, 14.0, 5.5, 1.6, 0x3A3A3A)
-            stroke(mut c, p, 2.0, 10.5, 13.5, 10.5, 1.6, 0x3A3A3A)
-        },
-        .Send => {
-            stroke(mut c, p, 2.0, 8.0, 10.0, 8.0, 2.6, 0x2F6FB5)
-            tri(mut c, p, 8.5, 3.0, 14.5, 8.0, 8.5, 13.0, 0x2F6FB5)
-        },
-        .Clear => {
-            stroke(mut c, p, 4.0, 11.0, 10.0, 5.0, 5.0, 0xE07A9A)
-            stroke(mut c, p, 2.0, 14.5, 14.0, 14.5, 1.2, 0x3A3A3A)
+        _ => match icon {
+            .FaceGreen | .DotGreen | .FolderGreen => ("Complete", .Success),
+            .FaceYellow | .DotYellow | .FolderYellow => ("Partial", .Warning),
+            .FaceRed | .DotRed | .FolderRed => ("Missing", .Danger),
+            _ => ("Unscanned", .Default),
         },
     }
 }
 
-/// Declares `icon` as a `size` point square; `faded` draws it grey for disabled controls.
-pub fn paint_icon<Msg>(mut v: ui.View<Msg>, key: str, icon: app.Icon, size: f32, faded: bool) {
-    let pen = Pen { k: size / 16.0, faded }
-    v.canvas(key, ui.Size { w: size, h: size }, |mut c, _t| {
-        draw_icon(mut c, pen, icon)
-    })
+/// True for tables that append a trailing semantic Status badge column.
+pub fn table_has_status(id: app.TableId) -> bool {
+    match id {
+        .Profiles | .Sets | .Roms | .Log | .Statistics => true,
+        _ => false,
+    }
+}
+
+/// Maps `app.TableId` to a stable 0..7 slot index.
+pub fn table_index(table: app.TableId) -> u64 {
+    match table {
+        .Profiles => 0,
+        .Sets => 1,
+        .Roms => 2,
+        .BuilderSets => 3,
+        .BuilderRoms => 4,
+        .Log => 5,
+        .Directories => 6,
+        .Statistics => 7,
+    }
+}
+
+/// Stable short key prefix for a table.
+pub fn table_key(table: app.TableId) -> str {
+    match table {
+        .Profiles => "profiles-table",
+        .Sets => "sets-table",
+        .Roms => "roms-table",
+        .BuilderSets => "builder-sets-table",
+        .BuilderRoms => "builder-roms-table",
+        .Log => "log-table",
+        .Directories => "dirs-table",
+        .Statistics => "stats-table",
+    }
+}
+
+/// Stable short key for an `app.FieldId`.
+pub fn field_key(id: app.FieldId) -> str {
+    match id {
+        .Find => "find",
+        .FindScope => "find-scope",
+        .ProfileDescription => "profile-description",
+        .ProfileFolder => "profile-folder",
+        .Filemode => "filemode",
+        .DatFile => "dat-file",
+        .FolderName => "folder-name",
+        .PathText => "path-text",
+        .ForceMd5 => "force-md5",
+        .ForceSha1 => "force-sha1",
+        .ArchiveFormat => "archive-format",
+        .BackupFolder => "backup-folder",
+        .SevenZipPath => "seven-zip",
+        .CleanSets => "clean-sets",
+        .MoveUnknown => "move-unknown",
+        .ConfirmRemove => "confirm-remove",
+        .Language => "language",
+        .DataFolder => "data-folder",
+        .DetectedSevenZip => "detected-seven-zip",
+        .DatName => "dat-name",
+        .DatDescription => "dat-description",
+        .DatCategory => "dat-category",
+        .DatVersion => "dat-version",
+        .DatAuthor => "dat-author",
+        .BuildMd5 => "build-md5",
+        .BuildSha1 => "build-sha1",
+    }
 }

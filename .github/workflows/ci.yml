@@ -62,7 +62,7 @@ jobs:
           blood pkg fetch
           blood load .
           blood check
-          blood lint || true
+          blood lint || echo "::warning::blood lint reported findings"
           blood test
           mkdir -p dist
           blood build gui.main -o dist/rommue
@@ -83,51 +83,73 @@ jobs:
           blood build gui.main -o dist\rommue.exe || exit /b 1
           blood build romcli.main -o dist\rommue-cli.exe || exit /b 1
 
-      - name: CLI smoke test
+      - name: CLI smoke test and headless GUI screenshots
         shell: python
         run: |
           import os, pathlib, subprocess, tempfile, zlib
 
-          exe = "dist/rommue-cli.exe" if os.name == "nt" else "dist/rommue-cli"
-          assert pathlib.Path(exe).is_file(), f"Missing {exe}"
-          data_bytes = b"alpha smoke data"
-          crc = f"{zlib.crc32(data_bytes) & 0xFFFFFFFF:08x}"
+          cli = "dist/rommue-cli.exe" if os.name == "nt" else "dist/rommue-cli"
+          gui = "dist/rommue.exe" if os.name == "nt" else "dist/rommue"
+          assert pathlib.Path(cli).is_file(), f"Missing {cli}"
+          assert pathlib.Path(gui).is_file(), f"Missing {gui}"
+
+          shots_dir = pathlib.Path("screenshots")
+          shots_dir.mkdir(exist_ok=True)
+
+          data_a = b"alpha smoke data"
+          data_b = b"beta smoke data"
+          crc_a = f"{zlib.crc32(data_a) & 0xFFFFFFFF:08x}"
+          crc_b = f"{zlib.crc32(data_b) & 0xFFFFFFFF:08x}"
           dat_xml = (
-              '<datafile><header><name>Smoke</name><description>Smoke Test</description>'
-              '<version>1.0</version></header>'
-              f'<game name="alpha"><description>Alpha Game</description>'
-              f'<rom name="a.bin" size="{len(data_bytes)}" crc="{crc}"/></game></datafile>'
+              '<datafile><header><name>SampleSet</name><description>Arcade Sample Set</description>'
+              '<version>2026.12</version></header>'
+              f'<game name="alpha"><description>Alpha Fighter</description>'
+              f'<rom name="alpha.bin" size="{len(data_a)}" crc="{crc_a}"/></game>'
+              f'<game name="beta"><description>Beta Racer</description>'
+              f'<rom name="beta.bin" size="{len(data_b)}" crc="{crc_b}"/></game>'
+              '</datafile>'
           )
+
           with tempfile.TemporaryDirectory() as tmp:
               root = pathlib.Path(tmp)
-              dat = root / "smoke.dat"
+              dat = root / "sample.dat"
               dat.write_text(dat_xml, encoding="utf-8")
               roms = root / "roms"
               roms.mkdir()
-              (roms / "wrong.bin").write_bytes(data_bytes)
+              (roms / "wrong.bin").write_bytes(data_a)
               store = root / "data"
 
-              def run_cli(*args):
-                  res = subprocess.run(
-                      [exe, "--data", str(store), *args],
-                      text=True,
-                      capture_output=True,
-                  )
-                  print(f"$ {exe} {' '.join(args)} -> {res.returncode}")
+              def run_cmd(cmd):
+                  res = subprocess.run(cmd, text=True, capture_output=True)
+                  print(f"$ {' '.join(cmd)} -> {res.returncode}")
                   if res.stdout:
                       print(res.stdout.rstrip())
                   if res.stderr:
                       print(res.stderr.rstrip())
-                  assert res.returncode == 0, f"CLI failed: {args}"
+                  assert res.returncode == 0, f"Command failed ({res.returncode}): {cmd}"
                   return res.stdout
 
-              run_cli("import", str(dat))
-              listing = run_cli("list")
-              assert "Smoke Test" in listing, f"Unexpected list output: {listing}"
-              run_cli("scan", "Smoke", str(roms))
-              run_cli("fix", "Smoke", str(roms))
-              fixed_listing = run_cli("list")
-              assert "1/1" in fixed_listing, f"Expected 1/1 after fix: {fixed_listing}"
+              run_cmd([cli, "--data", str(store), "import", str(dat)])
+              listing = run_cmd([cli, "--data", str(store), "list"])
+              assert "Arcade Sample Set" in listing, f"Unexpected list output: {listing}"
+              run_cmd([cli, "--data", str(store), "scan", "SampleSet", str(roms)])
+              run_cmd([cli, "--data", str(store), "fix", "SampleSet", str(roms)])
+              fixed_listing = run_cmd([cli, "--data", str(store), "list"])
+              assert "1/2" in fixed_listing, f"Expected 1/2 after fix: {fixed_listing}"
+
+              captures = [
+                  ("profiles-dark.png", ["--theme", "dark", "--view", "profiles"]),
+                  ("profiles-light.png", ["--theme", "light", "--view", "profiles"]),
+                  ("scanner-dark.png", ["--theme", "dark", "--view", "scanner"]),
+                  ("builder-dark.png", ["--theme", "dark", "--view", "builder"]),
+                  ("statistics-dark.png", ["--theme", "dark", "--view", "statistics"]),
+                  ("settings-dark.png", ["--theme", "dark", "--dialog", "settings"]),
+              ]
+              for filename, flags in captures:
+                  out_png = shots_dir / filename
+                  run_cmd([gui, "--data", str(store), *flags, "--snap", str(out_png)])
+                  assert out_png.is_file() and out_png.stat().st_size > 1000, f"Invalid screenshot: {out_png}"
+                  print(f"Captured {out_png} ({out_png.stat().st_size} bytes)")
 
       - name: Upload portable binaries
         uses: actions/upload-artifact@v4
@@ -136,4 +158,11 @@ jobs:
           path: |
             dist/rommue${{ matrix.exe }}
             dist/rommue-cli${{ matrix.exe }}
+          if-no-files-found: error
+
+      - name: Upload GUI screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: rommue-screenshots-${{ matrix.target }}
+          path: screenshots/*.png
           if-no-files-found: error

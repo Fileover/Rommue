@@ -1,17 +1,36 @@
-/// Desktop adapter drawing the `app` model with Blood's `pkg/ui`. Replace this package to change
-/// the look or the toolkit: `core` and `app` do not know it exists.
+/// Desktop adapter drawing the `app` model with PoraUI on Blood 0.0.28. Replace this package
+/// to change the look or the toolkit: `core` and `app` do not know it exists.
 Package {
     name: "rommue.gui"
     version: "0.1.0"
     entry: "gui.main"
     caps: [.Fs, .Process, .Env, .Clock, .Random, .Stdio]
-    // A window program: Windows must not open a console beside it.
-    ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
+    ffi: Ffi {
+        symbols: ["rommue_pick_path"]
+        windows: Link {
+            c_sources: ["native/dialogs_win.c"]
+            c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
+            libs: ["ole32", "uuid", "shell32", "user32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+        linux: Link {
+            c_sources: ["native/dialogs_stub.c"]
+            c_flags: ["-std=c11"]
+        }
+        macos: Link {
+            c_sources: ["native/dialogs_stub.c"]
+            c_flags: ["-std=c11"]
+        }
+    }
     deps: [
         Dep { name: "rommue.core", caps: [.Fs, .Process, .Env, .Clock, .Random] }
         Dep { name: "rommue.app", caps: [.Fs, .Process, .Env, .Clock, .Random] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Dep { name: "ui.tokens", source: .Blood }
-        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "poraui.core", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.4.0", path: "bindings/blood/packages/core" } }
+        Dep { name: "poraui.theme", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.4.0", path: "bindings/blood/packages/theme" } }
+        Dep { name: "poraui", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.4.0", path: "bindings/blood/packages/components" } }
+        Dep { name: "poraui.scene", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.4.0", path: "bindings/blood/packages/scene" } }
+        Dep { name: "poraui.capture", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.4.0", path: "bindings/blood/packages/headless" }, allow_ffi: true, caps: [.Env, .Fs, .Process, .Stdio] }
     ]
 }

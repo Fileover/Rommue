@@ -1,4 +1,4 @@
-# Builds dist\rommue.exe (window) and dist\rommue-cli.exe. Needs Blood 0.0.25, see README.md.
+# Builds dist\rommue.exe (window) and dist\rommue-cli.exe. Needs Blood 0.0.28, see README.md.
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
