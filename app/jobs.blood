@@ -164,6 +164,7 @@ priv fn finish_scan(mut state: State, move run: ScanRun) needs { std.sys.Fs, std
     } else if !plan.is_empty() {
         state.scan_dialog.plan = .Some(move plan)
         state.scan_dialog.show_log = true
+        state.log_open = true
     }
 }
 
@@ -181,6 +182,7 @@ pub fn start_fix(mut state: State) needs { std.sys.Fs, std.sys.Env } {
     state.fix = .Some(rom.FixJob.new(move found, move containers, seven_zip(state), backup))
     state.scan_dialog.action = "Fixing"
     state.scan_dialog.show_log = true
+    state.log_open = true
     state.status = "Fixing"
 }
 

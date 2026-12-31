@@ -1,0 +1,421 @@
+/// Detached secondary OS windows: Scan/Rebuild, Log, Settings, Properties, Help, and Prompts.
+namespace gui
+
+priv fn draw_scan_window(g: Gui, mut v: ui.View<Event>) {
+    let vw: f32 = v.width()
+    let vh: f32 = v.height()
+    let s: Styles = styles(mut v)
+    let icons: WindowIcons = icons_for(g, .Scan)
+    let running: bool = g.core.scan.is_some() || g.core.fix.is_some()
+    let can_fix: bool = !running && g.core.scan_dialog.plan.is_some()
+    let profile: str = app.scan_profile_title(g.core)
+    let split_text: str = if app.scan_profile_split(g.core) { "Split" } else { "Not split" }
+    let dirs: Vec<str> = app.dialog_directories(g.core)
+    let (action, detail, percent, overall) = app.scan_progress_values(g.core)
+    let banner_ic: RomIcon = if g.core.scan_dialog.rebuild_mode { .HeaderRebuild } else { .HeaderScan }
+    let banner_text: str = if g.core.scan_dialog.rebuild_mode {
+        "Search and rebuild files to your ROM path"
+    } else {
+        "Remember to check your scan settings, and press start to begin"
+    }
+    let pad_w: f32 = std.num.max(vw - 24.0, 200.0)
+    let left_w: f32 = std.num.max(pad_w * 0.62, 220.0)
+    let right_w: f32 = std.num.max(pad_w - left_w - 14.0, 160.0)
+    let dir_box_w: f32 = std.num.max(left_w - 28.0, 150.0)
+
+    v.stack("root", ui.Box { style: s.window, w: .Fill, h: .Fill }, |mut v| {
+        v.col("scan", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+            v.key(ui.KeyIn.Escape, ui.Mods {}, Event.Dismiss { id: .Scan })
+            dialog_banner(mut v, s, icons, banner_ic, banner_text, vw)
+            v.col("body", ui.Box { w: .Fixed { pt: vw }, h: .Fixed { pt: std.num.max(vh - DIALOG_BANNER_H, 120.0) }, gap: 8.0, pad: ui.Insets.xy(12.0, 8.0) }, |mut v| {
+                // Current profile row + Log toggle button.
+                v.row("prof_hdr", ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 6.0 }, |mut v| {
+                    draw_rom_icon(mut v, s, icons, "pi", .SecProfile, 16.0, false)
+                    v.text("pt", "Current profile", s.text)
+                    v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                    win_button(mut v, s, icons, "log_btn", .Some(.BtnLog), "Log", 90.0, 22.0, true, Event.App(.Run { command: .ShowLog }))
+                })
+                win_readonly(mut v, s, "prof_val", profile, pad_w, 21.0)
+                // Two-column middle: Directories + Backup folder | Options.
+                v.row("mid", ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 146.0 }, gap: 14.0 }, |mut v| {
+                    v.col("left", ui.Box { w: .Fixed { pt: left_w }, h: .Fixed { pt: 146.0 }, gap: 5.0 }, |mut v| {
+                        section_title(mut v, s, icons, "sh_d", .SecDirs, "Directories", left_w)
+                        v.row("dirs_row", ui.Box { w: .Fixed { pt: left_w }, h: .Fixed { pt: 74.0 }, gap: 4.0 }, |mut v| {
+                            let dtab: app.Table = app.Table {
+                                id: .Directories,
+                                columns: [app.Column { title: "Folder", width: dir_box_w.to_u64() }],
+                                rows: dirs.len(),
+                                cursor: if dirs.is_empty() { .None } else { .Some(g.core.scan_dialog.directory_cursor) },
+                            }
+                            draw_table(mut v, s, icons, g, dtab, dir_box_w, 74.0, TableOpts { show_header: false, resizable: false })
+                            v.col("dbtns", ui.Box { w: .Fixed { pt: 23.0 }, h: .Fixed { pt: 74.0 }, gap: 3.0 }, |mut v| {
+                                speed_btn(mut v, s, icons, "da", .DirAdd, "Add folder", BtnState { enabled: !running }, Event.App(.Run { command: .AddDirectory }))
+                                speed_btn(mut v, s, icons, "dr", .DirRemove, "Remove folder", BtnState { enabled: !running && !dirs.is_empty() }, Event.App(.Run { command: .RemoveDirectory }))
+                                speed_btn(mut v, s, icons, "df", .DirFormat, "Toggle 7z / zip", BtnState { enabled: !running }, Event.App(.Run { command: .ToggleArchiveFormat }))
+                            })
+                        })
+                        v.row("bk_lbl", ui.Box { w: .Fixed { pt: left_w }, h: .Fixed { pt: 16.0 }, align: .Center, gap: 4.0 }, |mut v| {
+                            v.text("t", "Backup folder :", s.text)
+                        })
+                        v.row("bk_row", ui.Box { w: .Fixed { pt: left_w }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 3.0 }, |mut v| {
+                            win_input(mut v, s, "bki", .BackupFolder, app.backup_folder(g.core), std.num.max(left_w - 52.0, 80.0), 21.0)
+                            speed_btn(mut v, s, icons, "bkb", .Browse, "Browse backup folder", BtnState { enabled: !running }, Event.App(.Run { command: .BrowseBackup }))
+                            speed_btn(mut v, s, icons, "bko", .TreeFolderOpen, "Open backup folder", BtnState {}, Event.App(.Run { command: .OpenBackupFolder }))
+                        })
+                    })
+                    v.col("right", ui.Box { w: .Fixed { pt: right_w }, h: .Fixed { pt: 146.0 }, gap: 4.0 }, |mut v| {
+                        v.row("opt_hdr", ui.Box { w: .Fixed { pt: right_w }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 4.0 }, |mut v| {
+                            draw_rom_icon(mut v, s, icons, "oi", .SecOptions, 16.0, false)
+                            v.text("ot", "Options", s.text)
+                            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                            speed_btn(mut v, s, icons, "oh", .OptHourglass, "Do nothing on terminate", BtnState { enabled: false }, Event.App(.Run { command: .Nothing }))
+                            speed_btn(mut v, s, icons, "od", .OptDecide, "Decision options", BtnState { enabled: false }, Event.App(.Run { command: .Nothing }))
+                        })
+                        bevel_h(mut v, s, "ob", right_w)
+                        win_checkbox(mut v, s, "md5", "Force MD5 (Slow)", CheckState { checked: g.core.library.settings.force_md5, enabled: !running }, Event.App(.Toggle { field: .ForceMd5 }))
+                        win_checkbox(mut v, s, "sha1", "Force SHA-1 (Slow)", CheckState { checked: g.core.library.settings.force_sha1, enabled: !running }, Event.App(.Toggle { field: .ForceSha1 }))
+                        win_checkbox(mut v, s, "cln", "Move unneeded to backup", CheckState { checked: g.core.library.settings.clean_sets, enabled: !running }, Event.App(.Toggle { field: .CleanSets }))
+                        win_checkbox(mut v, s, "unk", "Move unknown to backup", CheckState { checked: g.core.library.settings.move_unknown, enabled: !running }, Event.App(.Toggle { field: .MoveUnknown }))
+                        v.spacer("sp", .Fixed { pt: 1.0 }, .Fixed { pt: 2.0 })
+                        win_combobox(mut v, s, icons, "fmt", if g.core.library.settings.seven_z { .Some(.Dir7z) } else { .Some(.DirZip) }, if g.core.library.settings.seven_z { "7z (new archives)" } else { "zip (new archives)" }, right_w, 21.0, Event.ToggleCombo { field: .ArchiveFormat })
+                    })
+                })
+                // Progress section.
+                v.row("prog_hdr", ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 6.0 }, |mut v| {
+                    draw_rom_icon(mut v, s, icons, "pri", .SecProgress, 16.0, false)
+                    v.text("prt", "Progress", s.text)
+                    v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                    v.text("act", "Action : $action", s.text)
+                })
+                bevel_h(mut v, s, "pb", pad_w)
+                v.row("det", ui.Box { style: s.cell, w: .Fixed { pt: pad_w }, h: .Fixed { pt: 16.0 }, align: .Center, pad: ui.Insets.zero() }, |mut v| {
+                    v.text("t", if detail.is_empty() { " " } else { detail }, s.text)
+                })
+                win_progress_bar(mut v, s, "p1", pad_w, 18.0, percent)
+                v.row("ovl", ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 15.0 }, align: .Center, justify: .Center }, |mut v| {
+                    v.text("t", "Overall", s.text)
+                })
+                win_progress_bar(mut v, s, "p2", pad_w, 18.0, overall)
+                v.spacer("flex", .Fixed { pt: 1.0 }, .Fill)
+                // Bottom action row.
+                v.row("btns", ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 28.0 }, align: .Center, gap: 8.0 }, |mut v| {
+                    sunken_note(mut v, s, "spl", 112.0, split_text)
+                    v.spacer("g1", .Fill, .Fixed { pt: 1.0 })
+                    win_button(mut v, s, icons, "start", .Some(.BtnStart), "Start", 86.0, 25.0, !running, Event.App(.Run { command: .StartScan }))
+                    win_button(mut v, s, icons, "stop", .Some(.BtnStop), "Stop", 86.0, 25.0, running, Event.App(.Run { command: .Stop }))
+                    win_button(mut v, s, icons, "fix", .Some(.BtnFix), "Apply fixes", 96.0, 25.0, can_fix, Event.App(.Run { command: .FixFound }))
+                    win_button(mut v, s, icons, "cls", .Some(.BtnClose), "Close", 86.0, 25.0, !running, Event.CloseWin { id: .Scan })
+                })
+            })
+        })
+        if g.combo_open == .Some(.ArchiveFormat) {
+            popup_list(mut v, s, icons, "fmt_dd", pad_w - right_w + 12.0, 240.0, right_w, ["zip (new archives)", "7z (new archives)"], [.Some(.DirZip), .Some(.Dir7z)], |idx| Event.PickCombo { field: .ArchiveFormat, index: idx })
+        }
+    })
+}
+
+priv fn draw_log_window(g: Gui, mut v: ui.View<Event>) {
+    let vw: f32 = v.width()
+    let vh: f32 = v.height()
+    let s: Styles = styles(mut v)
+    let icons: WindowIcons = icons_for(g, .Log)
+    let (good, warnings, errors) = app.log_totals(g.core)
+    let filtered: Vec<u64> = app.filtered_log_indices(g.core)
+    let grid_h: f32 = std.num.max(vh - COUNTER_BAR_H - 6.0, 80.0)
+    let grid_w: f32 = std.num.max(vw - 4.0, 120.0)
+
+    v.col("log_root", ui.Box { style: s.window, w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.xy(2.0, 2.0) }, |mut v| {
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Event.Dismiss { id: .Log })
+        let ltable: app.Table = app.Table {
+            id: .Log,
+            columns: [app.Column { title: "Action", width: 274 }, app.Column { title: "Details #1", width: 322 }],
+            rows: filtered.len(),
+            cursor: if filtered.is_empty() { .None } else { .Some(std.num.min(g.core.scan_dialog.log_cursor, filtered.len() - 1)) },
+        }
+        draw_table(mut v, s, icons, g, ltable, grid_w, grid_h, TableOpts {})
+        bevel_h(mut v, s, "sep", grid_w)
+        v.row("bar", ui.Box { style: s.chrome, w: .Fixed { pt: grid_w }, h: .Fixed { pt: COUNTER_BAR_H }, align: .Center, gap: 6.0, pad: ui.Insets.xy(2.0, 0.0) }, |mut v| {
+            sunken_counter(mut v, s, icons, "lg", .LogGood, good, "Show info messages", g.core.scan_dialog.log_show_good, Event.App(.Run { command: .ToggleLogGood }))
+            sunken_counter(mut v, s, icons, "lw", .LogWarn, warnings, "Show warnings", g.core.scan_dialog.log_show_warn, Event.App(.Run { command: .ToggleLogWarn }))
+            sunken_counter(mut v, s, icons, "le", .LogError, errors, "Show errors", g.core.scan_dialog.log_show_error, Event.App(.Run { command: .ToggleLogError }))
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            speed_btn(mut v, s, icons, "as", .LogAutoscroll, "Autoscroll", BtnState { active: g.core.scan_dialog.log_autoscroll }, Event.App(.Run { command: .ToggleLogAutoscroll }))
+            bevel_v(mut v, s, "v1", 20.0)
+            speed_btn(mut v, s, icons, "ar", .LogAutoresize, "Automatically resize columns", BtnState { enabled: false }, Event.App(.Run { command: .Nothing }))
+            speed_btn(mut v, s, icons, "cl", .LogClear, "Clear log", BtnState { enabled: !g.core.scan_dialog.log.is_empty() }, Event.App(.Run { command: .ClearLog }))
+            speed_btn(mut v, s, icons, "sv", .LogSave, "Save log", BtnState { enabled: !g.core.scan_dialog.log.is_empty() }, Event.App(.Run { command: .SaveLog }))
+        })
+    })
+}
+
+priv fn settings_cat_icon(idx: u64) -> RomIcon {
+    match idx {
+        0 => .CatGeneral,
+        1 => .CatDirectories,
+        2 => .CatUpdater,
+        3 => .CatCommunity,
+        4 => .CatMisc,
+        5 => .CatAdvanced,
+        6 => .CatInformation,
+        _ => .CatDonate,
+    }
+}
+
+priv fn draw_settings_body(mut v: ui.View<Event>, s: Styles, icons: WindowIcons, g: Gui, w: f32, h: f32) {
+    let c: u64 = g.core.settings_category
+    let prios: Vec<str> = ["High", "Normal", "Low"]
+    let cur_prio: str = prios[std.num.min(g.core.draft.app_priority, 2)].clone()
+    v.col("pane", ui.Box { style: s.group_frame, w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 7.0, pad: ui.Insets.all(12.0) }, |mut v| {
+        if c == 0 {
+            v.row("row1", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, gap: 14.0 }, |mut v| {
+                v.col("lang", ui.Box { w: .Fixed { pt: 162.0 }, h: .Fixed { pt: 40.0 }, gap: 3.0 }, |mut v| {
+                    v.text("l", "Language :", s.text)
+                    win_combobox(mut v, s, icons, "lcb", .Some(.FlagEn), "English", 162.0, 21.0, Event.App(.Run { command: .Nothing }))
+                })
+                v.col("prio", ui.Box { w: .Fixed { pt: 162.0 }, h: .Fixed { pt: 40.0 }, gap: 3.0 }, |mut v| {
+                    v.text("l", "Application priority :", s.text)
+                    win_combobox(mut v, s, icons, "pcb", .None, cur_prio, 162.0, 21.0, Event.ToggleCombo { field: .AppPriority })
+                })
+            })
+            win_checkbox(mut v, s, "c_rm", "Confirm before removing profiles", CheckState { checked: g.core.draft.confirm_remove }, Event.App(.Toggle { field: .ConfirmRemove }))
+            win_checkbox(mut v, s, "c_up", "Search for updates at start (offline)", CheckState { enabled: false }, Event.App(.Run { command: .Nothing }))
+            win_checkbox(mut v, s, "c_tr", "Activate trayIcon", CheckState { enabled: false }, Event.App(.Run { command: .Nothing }))
+            win_checkbox(mut v, s, "c_wb", "Use integrated web navigator for links (offline)", CheckState { enabled: false }, Event.App(.Run { command: .Nothing }))
+            win_checkbox(mut v, s, "c_sl", "Prevent Windows sleep/poweroff", CheckState { enabled: false }, Event.App(.Run { command: .Nothing }))
+            v.row("to", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, gap: 10.0 }, |mut v| {
+                v.text("l", "Downloads timeout (secs) :", s.text)
+                v.spacer("g", .Fill, .Fixed { pt: 1.0 })
+                win_readonly(mut v, s, "v", "5", 52.0, 20.0)
+            })
+            win_button(mut v, s, icons, "netfix", .None, "Network drives fix for Windows (Requires restart)", std.num.max(w - 26.0, 180.0), 25.0, false, Event.App(.Run { command: .Nothing }))
+        } else if c == 1 {
+            v.text("ld", "Data folder (portable):", s.text)
+            win_readonly(mut v, s, "df", g.core.data_dir, std.num.max(w - 26.0, 120.0), 21.0)
+            v.text("lb", "Default backup folder:", s.text)
+            v.row("bk", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, gap: 4.0 }, |mut v| {
+                win_input(mut v, s, "bi", .BackupFolder, g.core.draft.backup_dir, std.num.max(w - 58.0, 100.0), 21.0)
+                speed_btn(mut v, s, icons, "bb", .Browse, "Browse backup folder", BtnState {}, Event.App(.Run { command: .BrowseBackup }))
+            })
+            v.text("lf", "Default archive format:", s.text)
+            win_combobox(mut v, s, icons, "fcb", if g.core.draft.seven_z { .Some(.Dir7z) } else { .Some(.DirZip) }, if g.core.draft.seven_z { "7z" } else { "zip" }, 160.0, 21.0, Event.ToggleCombo { field: .ArchiveFormat })
+            v.text("n", "Leave backup folder empty to store backups inside <data>/backup.", s.soft)
+        } else if c == 2 {
+            v.text("t1", "Updater (Offline)", s.bold)
+            v.text("t2", "Remote DAT server downloads are disabled in offline Rommue.", s.soft)
+        } else if c == 3 {
+            v.text("t1", "Community (Offline)", s.bold)
+            v.text("t2", "Peer-to-peer ROM sharing is disabled in offline Rommue.", s.soft)
+        } else if c == 4 {
+            win_checkbox(mut v, s, "cln", "Move unneeded and duplicated files to backup", CheckState { checked: g.core.draft.clean_sets }, Event.App(.Toggle { field: .CleanSets }))
+            win_checkbox(mut v, s, "unk", "Move unknown files to backup", CheckState { checked: g.core.draft.move_unknown }, Event.App(.Toggle { field: .MoveUnknown }))
+            win_checkbox(mut v, s, "gl", "Grid lines in lists", CheckState { checked: g.core.draft.grid_lines }, Event.App(.Toggle { field: .GridLines }))
+            win_checkbox(mut v, s, "cs", "Color sorted column in lists", CheckState { checked: g.core.draft.color_sorted_column }, Event.App(.Toggle { field: .ColorSortedColumn }))
+            win_checkbox(mut v, s, "sb", "Show file sizes in bytes", CheckState { checked: g.core.draft.show_bytes }, Event.App(.Toggle { field: .ShowBytes }))
+        } else if c == 5 {
+            v.text("l7", "7-Zip program :", s.text)
+            v.row("r7", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, gap: 4.0 }, |mut v| {
+                win_input(mut v, s, "i7", .SevenZipPath, g.core.draft.seven_zip, std.num.max(w - 58.0, 100.0), 21.0)
+                speed_btn(mut v, s, icons, "b7", .Browse, "Browse 7-Zip", BtnState {}, Event.App(.Run { command: .BrowseSevenZip }))
+            })
+            let found: str = if g.core.detected_seven_zip.is_empty() { "Not found" } else { g.core.detected_seven_zip.clone() }
+            v.text("ld", "Detected in use :", s.text)
+            win_readonly(mut v, s, "fd", found, std.num.max(w - 26.0, 120.0), 21.0)
+            win_checkbox(mut v, s, "md5", "Force MD5 (Slow)", CheckState { checked: g.core.draft.force_md5 }, Event.App(.Toggle { field: .ForceMd5 }))
+            win_checkbox(mut v, s, "sha1", "Force SHA-1 (Slow)", CheckState { checked: g.core.draft.force_sha1 }, Event.App(.Toggle { field: .ForceSha1 }))
+        } else if c == 6 {
+            v.text("i1", "${app.APP_NAME} ${app.APP_VERSION}", s.bold)
+            v.text("i2", "A portable ROM manager written in Blood, modeled 1:1 on Romulus 0.049.", s.text)
+            v.text("i3", "Archives are read and written with 7-Zip (www.7-zip.org).", s.soft)
+            v.text("i4", "Data directory: ${g.core.data_dir}", s.soft)
+        } else {
+            v.text("d1", "Free & Open Source", s.bold)
+            v.text("d2", "Rommue is free software. No donations or accounts are required.", s.soft)
+        }
+    })
+}
+
+priv fn draw_settings_window(g: Gui, mut v: ui.View<Event>) {
+    let vw: f32 = v.width()
+    let vh: f32 = v.height()
+    let s: Styles = styles(mut v)
+    let icons: WindowIcons = icons_for(g, .Settings)
+    let cats: Vec<str> = app.settings_categories()
+    let body_h: f32 = std.num.max(vh - DIALOG_BANNER_H - 48.0, 180.0)
+    let pane_w: f32 = std.num.max(vw - SETTINGS_CAT_W - 24.0, 240.0)
+
+    v.stack("root", ui.Box { style: s.window, w: .Fill, h: .Fill }, |mut v| {
+        v.col("settings", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+            v.key(ui.KeyIn.Escape, ui.Mods {}, Event.Dismiss { id: .Settings })
+            dialog_banner(mut v, s, icons, .HeaderSettings, "Setup your preferences", vw)
+            v.row("mid", ui.Box { w: .Fixed { pt: vw }, h: .Fixed { pt: body_h + 12.0 }, gap: 6.0, pad: ui.Insets.xy(8.0, 6.0) }, |mut v| {
+                v.col("cats", ui.Box { style: s.list_frame, w: .Fixed { pt: SETTINGS_CAT_W }, h: .Fixed { pt: body_h }, pad: ui.Insets.all(2.0) }, |mut v| {
+                    for i in 0..cats.len() {
+                        let st: ui.StyleId = if i == g.core.settings_category { s.row_sel } else { s.row }
+                        v.row_ix(i, ui.Box { style: st, w: .Fixed { pt: SETTINGS_CAT_W - 6.0 }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 6.0, pad: ui.Insets.xy(5.0, 0.0) }, |mut v| {
+                            draw_rom_icon(mut v, s, icons, "ic", settings_cat_icon(i), 16.0, false)
+                            v.text("l", cats[i], s.text)
+                        })
+                        v.on_click(Event.App(.PickCategory { index: i }))
+                    }
+                })
+                draw_settings_body(mut v, s, icons, g, pane_w, body_h)
+            })
+            v.row("btns", ui.Box { w: .Fixed { pt: vw }, h: .Fixed { pt: 36.0 }, align: .Center, justify: .End, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }, |mut v| {
+                win_button(mut v, s, icons, "ok", .Some(.BtnOk), "Ok", 90.0, 25.0, true, Event.AcceptWin { id: .Settings })
+                win_button(mut v, s, icons, "app", .Some(.BtnApply), "Apply", 90.0, 25.0, true, Event.App(.Run { command: .DialogApply }))
+                win_button(mut v, s, icons, "cls", .Some(.BtnClose), "Close", 90.0, 25.0, true, Event.CloseWin { id: .Settings })
+            })
+        })
+        if g.combo_open == .Some(.AppPriority) {
+            popup_list(mut v, s, icons, "prio_dd", SETTINGS_CAT_W + 202.0, DIALOG_BANNER_H + 54.0, 162.0, ["High", "Normal", "Low"], [.None, .None, .None], |idx| Event.PickCombo { field: .AppPriority, index: idx })
+        } else if g.combo_open == .Some(.ArchiveFormat) {
+            popup_list(mut v, s, icons, "af_dd", SETTINGS_CAT_W + 26.0, DIALOG_BANNER_H + 148.0, 160.0, ["zip", "7z"], [.Some(.DirZip), .Some(.Dir7z)], |idx| Event.PickCombo { field: .ArchiveFormat, index: idx })
+        }
+    })
+}
+
+priv fn draw_properties_window(g: Gui, mut v: ui.View<Event>) {
+    let vw: f32 = v.width()
+    let vh: f32 = v.height()
+    let s: Styles = styles(mut v)
+    let icons: WindowIcons = icons_for(g, .Properties)
+    let pad_w: f32 = std.num.max(vw - 24.0, 200.0)
+    let fnames: Vec<str> = app.folder_names(g.core)
+    let fids: Vec<u64> = app.folder_ids(g.core)
+    let cur_folder: str = "< DEFAULT >"
+    for i in 0..fids.len() {
+        if fids[i] == g.core.draft_profile.folder && i < fnames.len() {
+            cur_folder = fnames[i].clone()
+        }
+    }
+    let dirs: Vec<str> = g.core.draft_profile.dirs.clone()
+    v.stack("root", ui.Box { style: s.window, w: .Fill, h: .Fill }, |mut v| {
+        v.col("props", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+            v.key(ui.KeyIn.Escape, ui.Mods {}, Event.Dismiss { id: .Properties })
+            dialog_banner(mut v, s, icons, .Properties, g.core.draft_profile.name, vw)
+            v.col("body", ui.Box { w: .Fixed { pt: vw }, h: .Fixed { pt: std.num.max(vh - DIALOG_BANNER_H, 120.0) }, gap: 6.0, pad: ui.Insets.xy(12.0, 8.0) }, |mut v| {
+                v.row("r1", ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }, |mut v| {
+                    v.row("l", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fixed { pt: 18.0 }, align: .Center }, |mut v| { v.text("t", "Description :", s.text) })
+                    win_input(mut v, s, "pd", .ProfileDescription, g.core.draft_profile.description, std.num.max(pad_w - 104.0, 120.0), 21.0)
+                })
+                v.row("r2", ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }, |mut v| {
+                    v.row("l", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fixed { pt: 18.0 }, align: .Center }, |mut v| { v.text("t", "Folder :", s.text) })
+                    win_combobox(mut v, s, icons, "pf", .Some(.TreeFolderClosed), cur_folder, 220.0, 21.0, Event.ToggleCombo { field: .ProfileFolder })
+                    v.text("fm", "Filemode :", s.text)
+                    win_combobox(mut v, s, icons, "pm", .None, if g.core.draft_profile.split { "Split" } else { "Not split" }, 120.0, 21.0, Event.ToggleCombo { field: .Filemode })
+                })
+                v.row("r3", ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }, |mut v| {
+                    v.row("l", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fixed { pt: 18.0 }, align: .Center }, |mut v| { v.text("t", "DAT file :", s.text) })
+                    win_readonly(mut v, s, "dat", g.core.draft_profile.dat_path, std.num.max(pad_w - 104.0, 120.0), 21.0)
+                })
+                section_title(mut v, s, icons, "sd", .SecDirs, "ROM folders", pad_w)
+                let dtab: app.Table = app.Table {
+                    id: .Directories,
+                    columns: [app.Column { title: "Folder", width: std.num.max(pad_w - 30.0, 120.0).to_u64() }],
+                    rows: dirs.len(),
+                    cursor: if dirs.is_empty() { .None } else { .Some(g.core.scan_dialog.directory_cursor) },
+                }
+                v.row("dr", ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 110.0 }, gap: 4.0 }, |mut v| {
+                    draw_table(mut v, s, icons, g, dtab, std.num.max(pad_w - 28.0, 120.0), 110.0, TableOpts { show_header: false, resizable: false })
+                    v.col("b", ui.Box { w: .Fixed { pt: 23.0 }, h: .Fixed { pt: 110.0 }, gap: 3.0 }, |mut v| {
+                        speed_btn(mut v, s, icons, "da", .DirAdd, "Add folder", BtnState {}, Event.App(.Run { command: .AddDirectory }))
+                        speed_btn(mut v, s, icons, "dr", .DirRemove, "Remove folder", BtnState { enabled: !dirs.is_empty() }, Event.App(.Run { command: .RemoveDirectory }))
+                    })
+                })
+                v.spacer("fl", .Fixed { pt: 1.0 }, .Fill)
+                v.row("btns", ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .End, gap: 8.0 }, |mut v| {
+                    win_button(mut v, s, icons, "ok", .Some(.BtnOk), "Ok", 90.0, 25.0, true, Event.AcceptWin { id: .Properties })
+                    win_button(mut v, s, icons, "cls", .Some(.BtnClose), "Cancel", 90.0, 25.0, true, Event.CloseWin { id: .Properties })
+                })
+            })
+        })
+        if g.combo_open == .Some(.ProfileFolder) {
+            let fics: Vec<Option<RomIcon>> = Vec.new()
+            for _ in 0..fnames.len() { fics.push(.Some(.TreeFolderClosed)) }
+            popup_list(mut v, s, icons, "pf_dd", 116.0, DIALOG_BANNER_H + 58.0, 220.0, fnames, fics, |idx| Event.PickCombo { field: .ProfileFolder, index: idx })
+        } else if g.combo_open == .Some(.Filemode) {
+            popup_list(mut v, s, icons, "fm_dd", 412.0, DIALOG_BANNER_H + 58.0, 120.0, ["Not split", "Split"], [.None, .None], |idx| Event.PickCombo { field: .Filemode, index: idx })
+        }
+    })
+}
+
+priv fn draw_help_window(g: Gui, mut v: ui.View<Event>) {
+    let vw: f32 = v.width()
+    let vh: f32 = v.height()
+    let s: Styles = styles(mut v)
+    let icons: WindowIcons = icons_for(g, .Help)
+    let lines: Vec<str> = [
+        "1. Profiles: click Import DAT or drag-and-drop .dat/.xml/.zip/.rar/.7z files.",
+        "2. Double-click a profile (or Load selected profiles) to open it in Scanner.",
+        "3. Scanner: click Scan, add ROM folders, and press Start.",
+        "4. Open Log beside Scan to review findings, then click Apply fixes.",
+        "5. Replaced and unneeded files go to your backup folder, never deleted.",
+        "6. Rebuild from path pulls missing ROMs from another folder read-only.",
+    ]
+    v.col("help", ui.Box { style: s.window, w: .Fill, h: .Fill }, |mut v| {
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Event.Dismiss { id: .Help })
+        dialog_banner(mut v, s, icons, .TabHelp, "${app.APP_NAME} ${app.APP_VERSION} - Quick Guide", vw)
+        v.col("body", ui.Box { w: .Fixed { pt: vw }, h: .Fixed { pt: std.num.max(vh - DIALOG_BANNER_H, 80.0) }, gap: 6.0, pad: ui.Insets.all(14.0) }, |mut v| {
+            for i in 0..lines.len() {
+                v.row_ix(i, ui.Box { w: .Hug, h: .Hug }, |mut v| { v.text("l", lines[i], s.text) })
+            }
+            v.spacer("fl", .Fixed { pt: 1.0 }, .Fill)
+            v.row("btns", ui.Box { w: .Fixed { pt: std.num.max(vw - 28.0, 100.0) }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .End }, |mut v| {
+                win_button(mut v, s, icons, "cls", .Some(.BtnClose), "Close", 90.0, 25.0, true, Event.CloseWin { id: .Help })
+            })
+        })
+    })
+}
+
+priv fn draw_prompt_window(g: Gui, mut v: ui.View<Event>) {
+    let vw: f32 = v.width()
+    let s: Styles = styles(mut v)
+    let icons: WindowIcons = icons_for(g, .Prompt)
+    let .Some(dialog) = app.current_dialog(g.core) else { return }
+    let pad_w: f32 = std.num.max(vw - 24.0, 120.0)
+    v.col("prompt", ui.Box { style: s.window, w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(12.0) }, |mut v| {
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Event.Dismiss { id: .Prompt })
+        v.key(ui.KeyIn.Enter, ui.Mods {}, Event.Activate { id: .Prompt })
+        for panel in dialog.panels {
+            match panel {
+                .Form { fields } => {
+                    for f in fields {
+                        v.row(field_key(f.id), ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 24.0 }, align: .Center, gap: 8.0 }, |mut v| {
+                            v.text("l", "${f.label} :", s.text)
+                            win_input(mut v, s, "in", f.id, f.value, std.num.max(pad_w - 70.0, 120.0), 21.0)
+                        })
+                    }
+                },
+                .Text { lines } => {
+                    for i in 0..lines.len() {
+                        v.row_ix(i, ui.Box { w: .Fixed { pt: pad_w }, h: .Hug }, |mut v| {
+                            v.text("l", lines[i], s.text)
+                        })
+                    }
+                },
+                _ => {},
+            }
+        }
+        v.spacer("fl", .Fixed { pt: 1.0 }, .Fill)
+        v.row("btns", ui.Box { w: .Fixed { pt: pad_w }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .End, gap: 8.0 }, |mut v| {
+            for i in 0..dialog.buttons.len() {
+                let b: app.Button = dialog.buttons[i]
+                let ic: Option<RomIcon> = if b.command == .DialogOk { .Some(.BtnOk) } else { .Some(.BtnClose) }
+                let ev: Event = if b.command == .DialogOk { Event.AcceptWin { id: .Prompt } } else { Event.CloseWin { id: .Prompt } }
+                win_button(mut v, s, icons, "b$i", ic, b.label, 90.0, 25.0, b.enabled, ev)
+            }
+        })
+    })
+}
+
+pub fn draw_window(id: WinId, g: Gui, mut v: ui.View<Event>) {
+    match id {
+        .Main => { draw_main_window(g, mut v) },
+        .Scan => { draw_scan_window(g, mut v) },
+        .Log => { draw_log_window(g, mut v) },
+        .Settings => { draw_settings_window(g, mut v) },
+        .Properties => { draw_properties_window(g, mut v) },
+        .Help => { draw_help_window(g, mut v) },
+        .Prompt => { draw_prompt_window(g, mut v) },
+    }
+}

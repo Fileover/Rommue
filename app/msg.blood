@@ -6,7 +6,20 @@ pub enum View {
     Profiles
     Scanner
     Builder
+    Navigator
+    Updater
     Statistics
+    Community
+}
+
+@derive(Copy, Eq)
+pub enum WindowKind {
+    Scan
+    Log
+    Settings
+    Properties
+    Help
+    Prompt
 }
 
 @derive(Copy, Eq)
@@ -18,6 +31,7 @@ pub enum Command {
     ShowNavigator
     ShowUpdater
     ShowStatistics
+    ShowCommunity
     ShowSettings
     ShowHelp
     LoadProfiles
@@ -33,12 +47,26 @@ pub enum Command {
     SaveMissingList
     SaveFixDat
     OpenRomFolder
+    OpenBackupFolder
     CloseTab
+    CloseAllTabs
     ToggleComplete
     TogglePartial
     ToggleEmpty
     ToggleHaveRoms
     ToggleMissingRoms
+    ToggleProfileComplete
+    ToggleProfilePartial
+    ToggleProfileEmpty
+    ToggleProfileUnscanned
+    ToggleStayOnTop
+    ToggleLogGood
+    ToggleLogWarn
+    ToggleLogError
+    ToggleLogAutoscroll
+    ToggleArchiveFormat
+    ClearLog
+    SaveLog
     SendToBuilder
     CopyName
     CopyCrc
@@ -88,6 +116,10 @@ pub enum FieldId {
     CleanSets
     MoveUnknown
     ConfirmRemove
+    GridLines
+    ColorSortedColumn
+    ShowBytes
+    AppPriority
     Language
     DataFolder
     DetectedSevenZip
@@ -112,6 +144,7 @@ pub enum Purpose {
     SaveDat
     SaveMissingList
     SaveFixDat
+    SaveLog
 }
 
 pub enum Msg {
@@ -129,6 +162,11 @@ pub enum Msg {
     Choose { field: FieldId, index: u64 },
     PickCategory { index: u64 },
     PathChosen { purpose: Purpose, path: str },
+    DropFiles { paths: Vec<str> },
+    SetProfileColumns { widths: Vec<u64> },
+    SaveLayout { tree_width: u64, scanner_split_permille: u64 },
+    AcceptWindow { window: WindowKind },
+    CloseWindow { window: WindowKind },
     /// The toolkit has no native file dialog here: ask for the path inside the application.
     PickerUnavailable { purpose: Purpose },
     CloseMenu,

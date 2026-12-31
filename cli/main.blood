@@ -121,22 +121,17 @@ priv fn drive(mut state: app.State) needs { std.sys.Fs, std.sys.Env, std.sys.Pro
     }
 }
 
-priv fn log_table(state: app.State) -> Option<app.Table> {
-    let screen: app.Screen = app.screen(state)
-    if screen.dialog is .Some(dialog) {
-        return find_table(dialog.panels, .Log)
+priv fn print_log(state: app.State) needs { std.sys.Stdio } {
+    let count: u64 = app.filtered_log_indices(state).len()
+    if count == 0 {
+        return
     }
-    .None
-}
-
-priv fn print_log(mut state: app.State) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
-    // The model opens the log by itself after some jobs; ask for it only when it is not showing.
-    if log_table(state).is_none() {
-        app.update(mut state, app.Msg.Run { command: .ShowLog })
+    let table: app.Table = app.Table {
+        id: .Log,
+        columns: [app.Column { title: "Action", width: 20 }, app.Column { title: "Detail", width: 60 }],
+        rows: count,
     }
-    if log_table(state) is .Some(table) {
-        print_table(state, table)
-    }
+    print_table(state, table)
 }
 
 priv fn scan(mut state: app.State, profile: str, folders: Vec<str>, fix: bool) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
@@ -155,7 +150,7 @@ priv fn scan(mut state: app.State, profile: str, folders: Vec<str>, fix: bool) -
         app.update(mut state, app.Msg.Run { command: .FixFound })
         drive(mut state)
     }
-    print_log(mut state)
+    print_log(state)
     if report_message(mut state) { 1u8 } else { 0u8 }
 }
 
@@ -193,8 +188,7 @@ priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Pro
         if report_message(mut state) {
             return 1u8
         }
-        let screen: app.Screen = app.screen(state)
-        say(screen.status_right)
+        say(state.status)
         return 0u8
     }
     if (command == "scan" || command == "fix") && words.len() >= 2 {

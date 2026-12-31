@@ -1,4 +1,4 @@
-/// Modal windows: scan, settings, profile properties and small prompts.
+/// Detached secondary windows and modal prompts: scan, log, settings, properties and alerts.
 namespace app
 
 pub const APP_NAME: str = "Rommue"
@@ -33,15 +33,18 @@ priv fn directory_buttons(can_remove: bool) -> Panel {
     }
 }
 
-/// The ROM folders the open directory list edits.
+/// The ROM folders for a specific window context (`properties` vs `scan`).
 pub fn dialog_directories(state: State) -> Vec<str> {
-    if state.dialog == .Properties {
+    if state.properties_open && !state.scan_open {
         return state.draft_profile.dirs.clone()
     }
-    if state.dialog == .Scan && state.tab < state.tabs.len() {
+    if state.scan_open && state.tab < state.tabs.len() {
         if profile_index(state, state.tabs[state.tab].profile) is .Some(p) {
             return state.library.profiles[p].dirs.clone()
         }
+    }
+    if state.properties_open {
+        return state.draft_profile.dirs.clone()
     }
     Vec.new()
 }
@@ -54,24 +57,22 @@ pub fn directory_row(state: State, row: u64) -> Row {
     Row { icon: .Folder, cells: [dirs[row].clone()], selected: row == state.scan_dialog.directory_cursor }
 }
 
-pub fn log_row(state: State, row: u64) -> Row {
-    if row >= state.scan_dialog.log.len() {
-        return Row { cells: Vec.new() }
+pub fn filtered_log_indices(state: State) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    for i in 0..state.scan_dialog.log.len() {
+        let shown: bool = match state.scan_dialog.log[i].kind {
+            .Good => state.scan_dialog.log_show_good,
+            .Warning => state.scan_dialog.log_show_warn,
+            .Error => state.scan_dialog.log_show_error,
+        }
+        if shown {
+            out.push(i)
+        }
     }
-    let kind: rom.LogKind = state.scan_dialog.log[row].kind
-    let icon: Icon = match kind {
-        .Good => .DotGreen,
-        .Warning => .DotYellow,
-        .Error => .DotRed,
-    }
-    Row {
-        icon,
-        cells: [state.scan_dialog.log[row].action.clone(), state.scan_dialog.log[row].detail.clone()],
-        selected: row == state.scan_dialog.log_cursor,
-    }
+    out
 }
 
-priv fn log_panels(state: State) -> Vec<Panel> {
+pub fn log_totals(state: State) -> (u64, u64, u64) {
     let good: u64 = 0
     let warnings: u64 = 0
     let errors: u64 = 0
@@ -82,29 +83,50 @@ priv fn log_panels(state: State) -> Vec<Panel> {
             .Error => { errors += 1 },
         }
     }
-    [
-        .Grid {
-            table: Table {
-                id: .Log,
-                columns: [Column { title: "Action", width: 260 }, Column { title: "Details #1", width: 640 }],
-                rows: state.scan_dialog.log.len(),
-                cursor: if state.scan_dialog.log.is_empty() { .None } else { .Some(state.scan_dialog.log_cursor) },
-            },
-            weight: 1,
-            height: 0,
-        },
-        .Counters {
-            items: [
-                Counter { icon: .DotGreen, text: four_digits(good) },
-                Counter { icon: .DotYellow, text: four_digits(warnings) },
-                Counter { icon: .DotRed, text: four_digits(errors) },
-            ],
-            notes: Vec.new(),
-        },
-    ]
+    (good, warnings, errors)
 }
 
-priv fn scan_progress(state: State) -> Panel {
+pub fn log_entry(state: State, visible_row: u64) -> Option<rom.LogLine> {
+    let indices: Vec<u64> = filtered_log_indices(state)
+    if visible_row >= indices.len() {
+        return .None
+    }
+    .Some(state.scan_dialog.log[indices[visible_row]].clone())
+}
+
+pub fn log_text(state: State) -> str {
+    let out: str = ""
+    for line in state.scan_dialog.log {
+        let level: str = match line.kind {
+            .Good => "OK",
+            .Warning => "WARN",
+            .Error => "ERROR",
+        }
+        out = "$out[$level] ${line.action}\t${line.detail}\n"
+    }
+    out
+}
+
+pub fn log_row(state: State, row: u64) -> Row {
+    let indices: Vec<u64> = filtered_log_indices(state)
+    if row >= indices.len() {
+        return Row { cells: Vec.new() }
+    }
+    let idx: u64 = indices[row]
+    let kind: rom.LogKind = state.scan_dialog.log[idx].kind
+    let icon: Icon = match kind {
+        .Good => .DotGreen,
+        .Warning => .DotYellow,
+        .Error => .DotRed,
+    }
+    Row {
+        icon,
+        cells: [state.scan_dialog.log[idx].action.clone(), state.scan_dialog.log[idx].detail.clone()],
+        selected: row == state.scan_dialog.log_cursor,
+    }
+}
+
+pub fn scan_progress_values(state: State) -> (str, str, u64, u64) {
     let action: str = if state.scan_dialog.action.is_empty() { "Ready" } else { state.scan_dialog.action.clone() }
     let detail: str = ""
     let percent: u64 = 0
@@ -121,130 +143,14 @@ priv fn scan_progress(state: State) -> Panel {
         percent = 100
         overall = 100
     }
-    .Progress { label: "Action : $action", detail: move detail, percent, overall }
+    (action, detail, percent, overall)
 }
 
-priv fn scan_dialog_screen(state: State) -> Dialog {
-    let running: bool = state.scan.is_some() || state.fix.is_some()
-    let profile: str = ""
-    if state.tab < state.tabs.len() {
-        if profile_index(state, state.tabs[state.tab].profile) is .Some(p) {
-            profile = state.library.profiles[p].description.clone()
-        }
-    }
-    let can_fix: bool = !running && state.scan_dialog.plan.is_some()
-    let buttons: Vec<Button> = [
-        Button { command: .ShowLog, label: if state.scan_dialog.show_log { "Back" } else { "Log" } },
-        Button { command: .StartScan, label: "Start", icon: .Scan, enabled: !running },
-        Button { command: .Stop, label: "Stop", enabled: running },
-        Button { command: .FixFound, label: "Apply fixes", icon: .Fix, enabled: can_fix },
-        Button { command: .DialogClose, label: "Close", enabled: !running },
-    ]
-    if state.scan_dialog.show_log {
-        let panels: Vec<Panel> = log_panels(state)
-        panels.push(scan_progress(state))
-        return Dialog { title: "Log", heading: move profile, panels: move panels, buttons: move buttons, width: 1000, height: 620 }
-    }
-    let dirs: Vec<str> = dialog_directories(state)
-    let panels: Vec<Panel> = [
-        .Text { lines: ["Current profile: $profile"] },
-        directory_grid(dirs, state.scan_dialog.directory_cursor, 120),
-        directory_buttons(!running && !dirs.is_empty()),
-    ]
-    if !state.scan_dialog.sources.is_empty() {
-        let lines: Vec<str> = Vec.new()
-        for s in state.scan_dialog.sources {
-            lines.push("Rebuild from path: $s")
-        }
-        panels.push(.Text { lines: move lines })
-    }
-    panels.push(.Form {
-        fields: [
-            Field { id: .ForceMd5, label: "Force MD5 (Slow)", kind: .Check, checked: state.library.settings.force_md5 },
-            Field { id: .ForceSha1, label: "Force SHA-1 (Slow)", kind: .Check, checked: state.library.settings.force_sha1 },
-            Field { id: .ArchiveFormat, label: "New archives", kind: .Choice, value: if state.library.settings.seven_z { "7z" } else { "zip" }, options: ["zip", "7z"] },
-            Field { id: .BackupFolder, label: "Backup folder", kind: .Path, value: state.library.settings.backup_dir.clone(), browse: .Some(.BrowseBackup) },
-        ],
-    })
-    if state.library.settings.backup_dir.is_empty() {
-        panels.push(.Text { lines: ["Backups go to: ${backup_folder(state)}"] })
-    }
-    panels.push(scan_progress(state))
-    Dialog { title: "Scanner", heading: "Remember to check your scan settings, and press start to begin", panels: move panels, buttons: move buttons, width: 700, height: 600 }
+pub fn settings_categories() -> Vec<str> {
+    ["General", "Directories", "Updater", "Community", "Misc", "Advanced", "Information", "Donate"]
 }
 
-priv fn settings_dialog_screen(state: State) -> Dialog {
-    let categories: Vec<str> = ["General", "Directories", "Misc", "Advanced", "Information"]
-    let c: u64 = state.settings_category
-    let panels: Vec<Panel> = if c == 0 {
-        [
-            .Form {
-                fields: [
-                    Field { id: .Language, label: "Language", kind: .Info, value: "English" },
-                    Field { id: .ConfirmRemove, label: "Confirm before removing profiles", kind: .Check, checked: state.draft.confirm_remove },
-                ],
-            },
-        ]
-    } else if c == 1 {
-        [
-            .Form {
-                fields: [
-                    Field { id: .DataFolder, label: "Data folder", kind: .Info, value: state.data_dir.clone() },
-                    Field { id: .BackupFolder, label: "Backup folder", kind: .Path, value: state.draft.backup_dir.clone(), browse: .Some(.BrowseBackup) },
-                ],
-            },
-            .Text { lines: ["Leave the backup folder empty to use \"backup\" inside the data folder."] },
-        ]
-    } else if c == 2 {
-        [
-            .Form {
-                fields: [
-                    Field { id: .CleanSets, label: "Move unneeded and duplicated files to backup", kind: .Check, checked: state.draft.clean_sets },
-                    Field { id: .MoveUnknown, label: "Move unknown files to backup", kind: .Check, checked: state.draft.move_unknown },
-                    Field { id: .ArchiveFormat, label: "New archives", kind: .Choice, value: if state.draft.seven_z { "7z" } else { "zip" }, options: ["zip", "7z"] },
-                    Field { id: .ForceMd5, label: "Force MD5 (Slow)", kind: .Check, checked: state.draft.force_md5 },
-                    Field { id: .ForceSha1, label: "Force SHA-1 (Slow)", kind: .Check, checked: state.draft.force_sha1 },
-                ],
-            },
-        ]
-    } else if c == 3 {
-        let found: str = if state.detected_seven_zip.is_empty() { "Not found: fixing and 7z/rar files need 7-Zip" } else { state.detected_seven_zip.clone() }
-        [
-            .Form {
-                fields: [
-                    Field { id: .SevenZipPath, label: "7-Zip program", kind: .Path, value: state.draft.seven_zip.clone(), browse: .Some(.BrowseSevenZip) },
-                    Field { id: .DetectedSevenZip, label: "In use", kind: .Info, value: move found },
-                ],
-            },
-            .Text { lines: ["Leave the path empty to detect 7-Zip automatically."] },
-        ]
-    } else {
-        [
-            .Text {
-                lines: [
-                    "$APP_NAME $APP_VERSION",
-                    "A ROM manager written in Blood, modeled on Romulus.",
-                    "Archives are written with 7-Zip (www.7-zip.org).",
-                ],
-            },
-        ]
-    }
-    Dialog {
-        title: "Setup your preferences",
-        categories: move categories,
-        category: c,
-        panels: move panels,
-        buttons: [
-            Button { command: .DialogOk, label: "Ok" },
-            Button { command: .DialogApply, label: "Apply" },
-            Button { command: .DialogClose, label: "Close" },
-        ],
-        width: 760,
-        height: 440,
-    }
-}
-
-priv fn folder_names(state: State) -> Vec<str> {
+pub fn folder_names(state: State) -> Vec<str> {
     let out: Vec<str> = Vec.new()
     for node in folder_tree(state) {
         if node.id != ALL_FOLDERS {
@@ -262,97 +168,6 @@ pub fn folder_ids(state: State) -> Vec<u64> {
         }
     }
     out
-}
-
-priv fn properties_dialog_screen(state: State) -> Dialog {
-    let names: Vec<str> = folder_names(state)
-    let ids: Vec<u64> = folder_ids(state)
-    let folder: str = "< DEFAULT >"
-    for i in 0..ids.len() {
-        if ids[i] == state.draft_profile.folder {
-            folder = names[i].clone()
-        }
-    }
-    let dirs: Vec<str> = state.draft_profile.dirs.clone()
-    Dialog {
-        title: "Properties",
-        heading: state.draft_profile.name.clone(),
-        panels: [
-            .Form {
-                fields: [
-                    Field { id: .ProfileDescription, label: "Description", kind: .Text, value: state.draft_profile.description.clone() },
-                    Field { id: .ProfileFolder, label: "Folder", kind: .Choice, value: move folder, options: move names },
-                    Field { id: .Filemode, label: "Filemode", kind: .Choice, value: if state.draft_profile.split { "Split" } else { "Not split" }, options: ["Not split", "Split"] },
-                    Field { id: .DatFile, label: "DAT file", kind: .Info, value: state.draft_profile.dat_path.clone() },
-                ],
-            },
-            directory_grid(dirs, state.scan_dialog.directory_cursor, 130),
-            directory_buttons(!dirs.is_empty()),
-        ],
-        buttons: ok_cancel("Ok"),
-        width: 700,
-        height: 500,
-    }
-}
-
-priv fn help_dialog_screen() -> Dialog {
-    Dialog {
-        title: "Help",
-        panels: [
-            .Text {
-                lines: [
-                    "1. Profiles: press \"Import DAT\" (Logiqx, MAME, software list or clrmamepro).",
-                    "2. Select the profile and press \"Load selected profiles\".",
-                    "3. Scanner: press \"Scan\", add your ROM folders and press \"Start\".",
-                    "4. Review the Log, then press \"Apply fixes\".",
-                    "Replaced and unneeded files are moved to the backup folder, never deleted.",
-                    "\"Rebuild from path\" takes missing ROMs from another folder without changing it.",
-                    "Keys: Up, Down, Enter opens, Delete removes, Escape closes a window.",
-                ],
-            },
-        ],
-        buttons: [Button { command: .DialogClose, label: "Close" }],
-        width: 660,
-        height: 330,
-    }
-}
-
-priv fn kind_dialog(state: State, kind: DialogKind) -> Option<Dialog> {
-    match kind {
-        .None => .None,
-        .Scan => .Some(scan_dialog_screen(state)),
-        .Settings => .Some(settings_dialog_screen(state)),
-        .Properties => .Some(properties_dialog_screen(state)),
-        .Help => .Some(help_dialog_screen()),
-        .NewFolder => .Some(Dialog {
-            title: "Add new folder",
-            panels: [.Form { fields: [Field { id: .FolderName, label: "Name", kind: .Text, value: state.input.clone() }] }],
-            buttons: ok_cancel("Ok"),
-            width: 460,
-            height: 170,
-        }),
-        .ConfirmRemove => .Some(Dialog {
-            title: "Delete",
-            panels: [.Text { lines: confirm_lines(state) }],
-            buttons: ok_cancel("Delete"),
-            width: 520,
-            height: 200,
-        }),
-        .Message => .Some(Dialog {
-            title: state.message_title.clone(),
-            panels: [.Text { lines: state.message_lines.clone() }],
-            buttons: [Button { command: .DialogClose, label: "Ok" }],
-            width: 620,
-            height: 260,
-        }),
-        .PathInput => .Some(Dialog {
-            title: path_title(state.input_purpose),
-            panels: [.Form { fields: [Field { id: .PathText, label: "Path", kind: .Text, value: state.input.clone() }] }],
-            buttons: ok_cancel("Ok"),
-            width: 620,
-            height: 170,
-        }),
-    }
 }
 
 priv fn confirm_lines(state: State) -> Vec<str> {
@@ -375,9 +190,58 @@ pub fn path_title(purpose: Purpose) -> str {
         .SaveDat => "Create XML DAT file",
         .SaveMissingList => "Save missing list",
         .SaveFixDat => "Save fixDAT",
+        .SaveLog => "Save log",
     }
 }
 
 pub fn current_dialog(state: State) -> Option<Dialog> {
-    kind_dialog(state, state.dialog)
+    match state.dialog {
+        .NewFolder => .Some(Dialog {
+            title: "Add new folder",
+            panels: [.Form { fields: [Field { id: .FolderName, label: "Name", kind: .Text, value: state.input.clone() }] }],
+            buttons: ok_cancel("Ok"),
+            width: 420,
+            height: 150,
+        }),
+        .ConfirmRemove => .Some(Dialog {
+            title: "Delete",
+            panels: [.Text { lines: confirm_lines(state) }],
+            buttons: ok_cancel("Delete"),
+            width: 440,
+            height: 170,
+        }),
+        .Message => .Some(Dialog {
+            title: state.message_title.clone(),
+            panels: [.Text { lines: state.message_lines.clone() }],
+            buttons: [Button { command: .DialogClose, label: "Ok" }],
+            width: 520,
+            height: 220,
+        }),
+        .PathInput => .Some(Dialog {
+            title: path_title(state.input_purpose),
+            panels: [.Form { fields: [Field { id: .PathText, label: "Path", kind: .Text, value: state.input.clone() }] }],
+            buttons: ok_cancel("Ok"),
+            width: 560,
+            height: 150,
+        }),
+        _ => .None,
+    }
+}
+
+pub fn scan_profile_title(state: State) -> str {
+    if state.tab < state.tabs.len() {
+        if profile_index(state, state.tabs[state.tab].profile) is .Some(p) {
+            return state.library.profiles[p].description.clone()
+        }
+    }
+    ""
+}
+
+pub fn scan_profile_split(state: State) -> bool {
+    if state.tab < state.tabs.len() {
+        if profile_index(state, state.tabs[state.tab].profile) is .Some(p) {
+            return state.library.profiles[p].split
+        }
+    }
+    false
 }

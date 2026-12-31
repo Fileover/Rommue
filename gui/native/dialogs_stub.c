@@ -1,4 +1,4 @@
-/* Non-Windows stub: returns -1 so Rommue opens its built-in path input dialog. */
+/* Non-Windows stubs: returns -1 for pickers so Rommue opens its built-in path input dialog. */
 #include <stdint.h>
 
 int32_t rommue_pick_path(
@@ -26,4 +26,30 @@ int32_t rommue_pick_path(
 
 void rommue_apply_window_icon(uint64_t host_handle) {
     (void)host_handle;
+}
+
+void rommue_place_beside(uint64_t target_host, uint64_t anchor_host) {
+    (void)target_host;
+    (void)anchor_host;
+}
+
+int32_t rommue_drop_attach(uint64_t host_handle) {
+    (void)host_handle;
+    return 0;
+}
+
+void rommue_drop_enable(uint32_t enabled) {
+    (void)enabled;
+}
+
+int32_t rommue_drop_poll(uint8_t *out_buf, uint64_t out_cap, uint64_t *out_len) {
+    (void)out_buf;
+    (void)out_cap;
+    if (out_len != (uint64_t *)0) {
+        *out_len = 0u;
+    }
+    return 0;
+}
+
+void rommue_drop_detach(void) {
 }

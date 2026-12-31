@@ -176,6 +176,54 @@ pub fn find_set(mut state: State, forward: bool) {
     state.status = "Not found: ${state.find_set}"
 }
 
+priv fn shown_size(state: State, size: u64) -> str {
+    if state.library.settings.show_bytes { "${group_digits(size)} B" } else { format_size(size) }
+}
+
+pub fn set_is_clone(state: State, row: u64) -> bool {
+    let t: u64 = state.tab
+    if t >= state.tabs.len() || row >= state.tabs[t].visible.len() {
+        return false
+    }
+    let g: u64 = state.tabs[t].visible[row]
+    !state.tabs[t].data.dat.games[g].clone_of.is_empty()
+}
+
+pub fn tab_face(state: State, tab_idx: u64) -> Icon {
+    if tab_idx >= state.tabs.len() {
+        return .FaceGray
+    }
+    if profile_index(state, state.tabs[tab_idx].profile) is .Some(p) {
+        return profile_face(state.library.profiles[p])
+    }
+    .FaceGray
+}
+
+pub fn set_folder_totals(state: State) -> (u64, u64, u64) {
+    let green: u64 = 0
+    let yellow: u64 = 0
+    let red: u64 = 0
+    if state.tab < state.tabs.len() {
+        for c in state.tabs[state.tab].counts {
+            match c.status() {
+                .Complete => { green += 1 },
+                .Partial => { yellow += 1 },
+                .Empty => { red += 1 },
+            }
+        }
+    }
+    (green, yellow, red)
+}
+
+pub fn rom_totals_here(state: State) -> (u64, u64) {
+    let t: u64 = state.tab
+    if t >= state.tabs.len() || state.tabs[t].visible.is_empty() {
+        return (0, 0)
+    }
+    let c: rom.SetCounts = state.tabs[t].counts[state.tabs[t].game]
+    (c.have, c.missing + c.fixable)
+}
+
 pub fn set_row(state: State, row: u64) -> Row {
     let t: u64 = state.tab
     if t >= state.tabs.len() || row >= state.tabs[t].visible.len() {
@@ -201,8 +249,8 @@ priv fn build_set_row(state: State, row: u64, t: u64, game: rom.Game, counts: ro
         cells: [
             game.description.clone(),
             game.name.clone(),
-            "${counts.have}/${counts.total()}",
-            format_size(game.total_size()),
+            "${counts.have} / ${counts.total()}",
+            shown_size(state, game.total_size()),
             game.clone_of.clone(),
         ],
         selected: row == state.tabs[t].cursor,
@@ -235,7 +283,7 @@ priv fn build_rom_row(state: State, row: u64, t: u64, g: u64, r: u64, item: rom.
         icon,
         cells: [
             item.name.clone(),
-            if item.has_size { format_size(item.size) } else { "" },
+            if item.has_size { shown_size(state, item.size) } else { "" },
             rom.ascii_upper(item.crc),
             item.md5.clone(),
             item.sha1.clone(),
@@ -303,7 +351,13 @@ pub fn scanner_screen(state: State, mut screen: Screen) {
     let shown: u64 = state.tabs[t].visible.len()
     let total: u64 = state.tabs[t].data.dat.games.len()
     let heading: str = if shown > 0 { state.tabs[t].data.dat.games[state.tabs[t].game].description.clone() } else { "" }
-    let rom_heading: str = if shown > 0 { state.tabs[t].data.dat.games[state.tabs[t].game].name.clone() } else { "" }
+    let rom_heading: str = if shown > 0 && state.tabs[t].rom_cursor < state.tabs[t].visible_roms.len() {
+        let g: u64 = state.tabs[t].game
+        let r: u64 = state.tabs[t].visible_roms[state.tabs[t].rom_cursor]
+        state.tabs[t].data.dat.games[g].roms[r].name.clone()
+    } else {
+        ""
+    }
     let have_here: u64 = 0
     let missing_here: u64 = 0
     if shown > 0 {

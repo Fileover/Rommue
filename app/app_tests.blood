@@ -1,4 +1,4 @@
-/// Drives the application the way a user interface does, with no toolkit involved.
+/// Drives the application the way a multi-window user interface does, with no toolkit involved.
 namespace app
 
 priv fn put_file(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -46,8 +46,10 @@ priv fn flow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sy
     let state: State = new_state(rom.join_path(root, "data"))
 
     let start: Screen = screen(state)
-    assert button_of(start.toolbar, .ShowNavigator) == .Some(false)
-    assert button_of(start.toolbar, .ShowUpdater) == .Some(false)
+    assert start.toolbar.len() == 9
+    assert button_of(start.toolbar, .ShowNavigator) == .Some(true)
+    assert button_of(start.toolbar, .ShowUpdater) == .Some(true)
+    assert button_of(start.toolbar, .ShowCommunity) == .Some(true)
     assert button_of(start.toolbar, .ShowProfiles) == .Some(true)
 
     run(mut state, .ImportDat)
@@ -56,14 +58,25 @@ priv fn flow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sy
     choose(mut state, .ImportDat, dat_path)
     assert state.rows.len() == 1
     assert row(state, .Profiles, 0).cells[0] == "Sample set"
-    assert row(state, .Profiles, 0).cells[2] == "-/2"
+    assert row(state, .Profiles, 0).cells[2] == "- / 2"
+    assert row(state, .Profiles, 0).cells[9] == "\\"
 
     run(mut state, .LoadProfiles)
     assert state.view == .Scanner
     assert state.tabs.len() == 1
     assert row(state, .Sets, 0).cells[0] == "Alpha Game"
 
+    // Open detached Scan and Log simultaneously, plus Settings without closing either.
     run(mut state, .OpenScanner)
+    assert state.scan_open
+    run(mut state, .ShowSettings)
+    assert state.settings_open
+    assert state.scan_open
+    assert state.view == .Scanner
+    update(mut state, .CloseWindow { window: .Settings })
+    assert !state.settings_open
+    assert state.scan_open
+
     run(mut state, .AddDirectory)
     let _ = take_effects(mut state)
     choose(mut state, .AddDirectory, roms)
@@ -72,14 +85,25 @@ priv fn flow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sy
     assert state.library.profiles[0].fixable_roms == 1
     assert state.scan_dialog.plan.is_some()
     assert state.scan_dialog.log.len() >= 2
+    assert state.log_open
+
+    // Log filter toggles hide warnings independently without deleting entries.
+    let all_logs: u64 = filtered_log_indices(state).len()
+    run(mut state, .ToggleLogWarn)
+    assert filtered_log_indices(state).len() < all_logs
+    run(mut state, .ToggleLogWarn)
+    assert filtered_log_indices(state).len() == all_logs
 
     run(mut state, .FixFound)
     settle(mut state)
     assert state.library.profiles[0].have_roms == 1
     assert state.library.profiles[0].have_sets == 1
     assert state.library.profiles[0].fixable_roms == 0
-    run(mut state, .DialogClose)
-    assert state.dialog == .None
+    update(mut state, .CloseWindow { window: .Scan })
+    assert !state.scan_open
+    assert state.log_open
+    update(mut state, .CloseWindow { window: .Log })
+    assert !state.log_open
     assert row(state, .Sets, 0).icon == .FolderGreen
     assert row(state, .Sets, 1).icon == .FolderRed
 
@@ -113,22 +137,31 @@ priv fn flow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sy
     assert std.sys.Fs.exists(built)?
 
     run(mut state, .ShowProfiles)
+    run(mut state, .ToggleProfilePartial)
+    assert state.rows.is_empty()
+    let (_g, yellow, _r, _x, _s) = profile_folder_totals(state)
+    assert yellow == 1
+    run(mut state, .ToggleProfilePartial)
+    assert state.rows.len() == 1
+
     update(mut state, .RowClick { table: .Profiles, row: 0, toggle: false, range: false })
     run(mut state, .ShowProperties)
+    assert state.properties_open
     update(mut state, .Choose { field: .Filemode, index: 1 })
-    run(mut state, .DialogOk)
+    update(mut state, .AcceptWindow { window: .Properties })
+    assert !state.properties_open
     assert state.library.profiles[0].split
     assert state.library.profiles[0].last_scan.is_empty()
 
     update(mut state, .RowClick { table: .Profiles, row: 0, toggle: false, range: false })
     run(mut state, .RemoveSelected)
     assert state.dialog == .ConfirmRemove
-    run(mut state, .DialogOk)
+    update(mut state, .AcceptWindow { window: .Prompt })
     assert state.library.profiles.is_empty()
     assert state.tabs.is_empty()
 }
 
-test "import, scan, fix, report, build and remove through messages" {
+test "import, scan, fix, report, build, detached windows, and remove through messages" {
     provide { std.sys.Host } {
         if !rom.find_seven_zip("").is_empty() {
             let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue-app")?
@@ -138,18 +171,53 @@ test "import, scan, fix, report, build and remove through messages" {
     }
 }
 
-test "folders nest and filter profiles" {
+test "folders nest, format tree paths, and filter profiles" {
     provide { std.sys.Host } {
         let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue-tree")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let state: State = new_state(temp.path())
-        add_folder(mut state, "Arcade")
-        add_folder(mut state, "Neo Geo")
+        assert profile_folder_path(state, 0) == "\\"
+        add_folder(mut state, "Teste 01")
+        let top_id: u64 = state.folder
+        add_folder(mut state, "Test 01-Sub")
+        let sub_id: u64 = state.folder
+        assert profile_folder_path(state, top_id) == "Teste 01\\"
+        assert profile_folder_path(state, sub_id) == "Teste 01\\Test 01-Sub\\"
         let tree: Vec<TreeNode> = folder_tree(state)
         assert tree.len() == 4
+        assert tree[2].depth == 0
         assert tree[3].depth == 1
         remove_profiles(mut state)
         assert folder_tree(state).len() == 3
+    }
+}
+
+priv fn drop_and_columns_flow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, rom.ArchiveError } {
+    let data_dir: str = rom.join_path(root, "data")
+    let exe: str = rom.find_seven_zip("")
+    let dat_dir: str = rom.join_path(root, "dats")
+    put_file(rom.join_path(dat_dir, "drop.dat"), dat_text())?
+    let zip_path: str = rom.join_path(root, "bundle.zip")
+    rom.create_archive(exe, zip_path, dat_dir, "zip")?
+
+    let state: State = new_state(data_dir)
+    update(mut state, .DropFiles { paths: [zip_path.clone()] })
+    assert state.library.profiles.len() == 1
+    assert state.library.profiles[0].dat_path.contains("bundle.zip")
+
+    update(mut state, .SetProfileColumns { widths: [310, 100, 80, 90, 72, 52, 112, 112, 132, 96] })
+    let reloaded: State = new_state(data_dir)
+    assert reloaded.library.profile_columns.len() == 10
+    assert reloaded.library.profile_columns[0] == 310
+}
+
+test "drop imports zip archive and persists profile column widths" {
+    provide { std.sys.Host } {
+        if !rom.find_seven_zip("").is_empty() {
+            let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue-drop")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            drop_and_columns_flow(temp.path())?
+        }
     }
 }
 

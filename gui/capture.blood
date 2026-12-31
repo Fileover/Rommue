@@ -1,0 +1,113 @@
+/// Headless offscreen PNG capture for CI and local side-by-side visual verification.
+namespace gui
+
+priv fn srgb_to_lin(c: u8) -> f32 {
+    let s: f32 = c.to_f32() / 255.0
+    if s <= 0.04045 { s / 12.92 } else { std.f32.pow((s + 0.055) / 1.055, 2.4) }
+}
+
+priv fn lin_to_srgb_u8(c: f32) -> u8 {
+    if !(c > 0.0) { return 0u8 }
+    if c >= 1.0 { return 255u8 }
+    let s: f32 = if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f32.pow(c, 1.0 / 2.4) - 0.055 }
+    if !(s > 0.0) { return 0u8 }
+    if s >= 1.0 { return 255u8 }
+    std.f32.round(s * 255.0).to_u8()
+}
+
+/// Converts Blood 0.0.28 linear-premultiplied BGRA8 readback to straight-alpha sRGB RGBA8.
+priv fn bgra_premul_to_rgba(mut pixels: [u8]) {
+    let count: u64 = pixels.len() / 4u64
+    for i in 0..count {
+        let off: u64 = i * 4u64
+        let b: u8 = pixels[off]
+        let g: u8 = pixels[off + 1u64]
+        let r: u8 = pixels[off + 2u64]
+        let a: u8 = pixels[off + 3u64]
+        if a == 255u8 {
+            pixels[off] = r
+            pixels[off + 2u64] = b
+        } else if a == 0u8 {
+            pixels[off] = 0u8
+            pixels[off + 1u64] = 0u8
+            pixels[off + 2u64] = 0u8
+            pixels[off + 3u64] = 0u8
+        } else {
+            let af: f32 = a.to_f32() / 255.0
+            pixels[off] = lin_to_srgb_u8(srgb_to_lin(r) / af)
+            pixels[off + 1u64] = lin_to_srgb_u8(srgb_to_lin(g) / af)
+            pixels[off + 2u64] = lin_to_srgb_u8(srgb_to_lin(b) / af)
+            pixels[off + 3u64] = a
+        }
+    }
+}
+
+priv fn configure_window_fonts(mut sh: ui.Window) needs { ui.WindowHost } {
+    if std.os.windows() {
+        let _ = sh.font(ui.FACE_REGULAR, "Tahoma", 0u8)
+        let _ = sh.font(ui.FACE_MEDIUM, "Tahoma", 1u8)
+        let _ = sh.font(ui.FACE_SEMIBOLD, "Tahoma", 2u8)
+        let _ = sh.font(ui.FACE_BOLD, "Tahoma", 3u8)
+    }
+}
+
+pub fn capture_window_png(
+    mut g: Gui,
+    win_id: WinId,
+    w: f32,
+    h: f32,
+    out_path: str,
+) -> u8 needs { ui.WindowHost, IconAssetSys, std.sys.Fs, std.sys.Stdio } {
+    let sh: ui.Window = ui.Window.open(w, h, window_title(g.core, win_id), .Light, ui.SurfaceMode.Headless { scale: .Scale1x })
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("rommue: could not open headless surface")
+        return 2u8
+    }
+    defer sh.close()
+    configure_window_fonts(mut sh)
+    set_window_icons(mut g, win_id, upload_window_icons(mut sh))
+    let wi: u64 = win_index(win_id)
+    g.win_w[wi] = w
+    g.win_h[wi] = h
+    let scene: ui.Scene<Event> = ui.Scene.open<Event>(4096, w, h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    scene.set_pixel_scale(1.0)
+    follow(mut g)
+    // Two warm draws ensure icon textures and layout bounds settle before readback.
+    for _ in 0..2 {
+        scene.invalidate()
+        let kind = scene.step_host_with(g, mut sh) { state, mut v => draw_window(win_id, state, mut v) }
+        let _ = sh.present_offscreen(mut scene, kind, false)
+    }
+    let dim: ui.PixelSize = sh.pixel_size()
+    let byte_count: u64 = dim.w.to_u64() * dim.h.to_u64() * 4u64
+    let frame: image.Image = image.Image { w: dim.w, h: dim.h, pixels: Vec.filled(byte_count, 0u8) }
+    let read: u64 = {
+        let dst: [u8] = frame.pixels.items.slice_mut(0u64, byte_count)
+        let n: u64 = sh.read_pixels(mut dst)
+        if n == byte_count {
+            bgra_premul_to_rgba(mut dst)
+        }
+        n
+    }
+    if read != byte_count {
+        std.sys.Stdio.eprintln("rommue: incomplete pixel readback ($read / $byte_count)")
+        return 2u8
+    }
+    let encoded: Vec<u8> = image.png_encode(frame) catch {
+        _ => {
+            std.sys.Stdio.eprintln("rommue: png encoding failed")
+            return 2u8
+        },
+    }
+    try {
+        std.sys.Fs.write_atomic(out_path, encoded.view_of())?
+    } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("rommue: failed to write $path ($kind)")
+            return 2u8
+        },
+    }
+    0u8
+}

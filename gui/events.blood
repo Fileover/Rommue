@@ -1,23 +1,54 @@
-/// State that only the window needs (scroll positions, focus, menu position) and the messages
-/// the toolkit delivers.
+/// Multi-window GUI state, geometry helpers, column/splitter state, and event dispatch.
 namespace gui
 
-pub enum Event {
-    App(app.Msg),
-    Press { table: app.TableId, row: u64, right: bool, open: bool, toggle: bool, range: bool, x: f32, y: f32 },
-    Wheel { table: app.TableId, dy: f32 },
-    Drag { table: app.TableId, ratio: f32 },
-    /// Arrow keys on the focused grid.
-    Step { delta: i64 },
-    /// Page Up and Page Down.
-    Page { direction: i64 },
-    /// Enter.
-    Activate,
-    /// Escape.
-    Dismiss,
+@derive(Copy, Eq)
+pub enum WinId {
+    Main
+    Scan
+    Log
+    Settings
+    Properties
+    Help
+    Prompt
 }
 
+pub const WIN_COUNT: u64 = 7
 pub const TABLES: u64 = 8
+
+pub fn win_index(id: WinId) -> u64 {
+    match id {
+        .Main => 0,
+        .Scan => 1,
+        .Log => 2,
+        .Settings => 3,
+        .Properties => 4,
+        .Help => 5,
+        .Prompt => 6,
+    }
+}
+
+pub fn win_id_from_index(i: u64) -> WinId {
+    match i {
+        1 => .Scan,
+        2 => .Log,
+        3 => .Settings,
+        4 => .Properties,
+        5 => .Help,
+        6 => .Prompt,
+        _ => .Main,
+    }
+}
+
+pub fn win_to_app_kind(id: WinId) -> app.WindowKind {
+    match id {
+        .Scan => .Scan,
+        .Log => .Log,
+        .Settings => .Settings,
+        .Properties => .Properties,
+        .Help => .Help,
+        _ => .Prompt,
+    }
+}
 
 pub fn table_index(table: app.TableId) -> u64 {
     match table {
@@ -32,20 +63,123 @@ pub fn table_index(table: app.TableId) -> u64 {
     }
 }
 
+pub fn window_visible(core: app.State, id: WinId) -> bool {
+    match id {
+        .Main => true,
+        .Scan => core.scan_open,
+        .Log => core.log_open,
+        .Settings => core.settings_open,
+        .Properties => core.properties_open,
+        .Help => core.help_open,
+        .Prompt => core.dialog != .None,
+    }
+}
+
+pub fn window_title(core: app.State, id: WinId) -> str {
+    match id {
+        .Main => "${app.APP_NAME} - ${app.APP_VERSION}",
+        .Scan => if core.scan_dialog.rebuild_mode { "Rebuild" } else { "Scan" },
+        .Log => "Log",
+        .Settings => "Settings",
+        .Properties => "Properties",
+        .Help => "Help",
+        .Prompt => {
+            if app.current_dialog(core) is .Some(d) { d.title } else { app.APP_NAME }
+        },
+    }
+}
+
+pub fn default_window_size(core: app.State, id: WinId) -> ui.Size {
+    match id {
+        .Main => ui.Size { w: 1280.0, h: 760.0 },
+        .Scan => ui.Size { w: 604.0, h: 452.0 },
+        .Log => ui.Size { w: 620.0, h: 328.0 },
+        .Settings => ui.Size { w: 540.0, h: 372.0 },
+        .Properties => ui.Size { w: 620.0, h: 440.0 },
+        .Help => ui.Size { w: 520.0, h: 270.0 },
+        .Prompt => {
+            if app.current_dialog(core) is .Some(d) {
+                ui.Size { w: d.width.to_f32(), h: d.height.to_f32() }
+            } else {
+                ui.Size { w: 460.0, h: 170.0 }
+            }
+        },
+    }
+}
+
+pub enum Event {
+    App(app.Msg),
+    CloseWin { id: WinId },
+    AcceptWin { id: WinId },
+    Press { table: app.TableId, row: u64, right: bool, open: bool, toggle: bool, range: bool, x: f32, y: f32 },
+    Wheel { table: app.TableId, dy: f32 },
+    DragScroll { table: app.TableId, ratio: f32 },
+    Step { table: app.TableId, delta: i64 },
+    Page { table: app.TableId, direction: i64 },
+    Activate { id: WinId },
+    Dismiss { id: WinId },
+    ToggleFolderExpand { folder_id: u64 },
+    ToggleFindDropdown,
+    PickFindScope { index: u64 },
+    ToggleCombo { field: app.FieldId },
+    PickCombo { field: app.FieldId, index: u64 },
+    ClosePopups,
+    ColDrag { table: app.TableId, col: u64, kind: ui.DragKind, x: f32 },
+    TreeSplitDrag { kind: ui.DragKind, x: f32 },
+    ScannerSplitDrag { kind: ui.DragKind, y: f32 },
+    WindowResized { id: WinId, w: f32, h: f32 },
+}
+
 pub struct Gui {
     pub core: app.State,
-    /// First visible row of each grid.
     pub first: Vec<u64>,
-    /// Cursor position already scrolled into view.
     pub seen: Vec<u64>,
     pub wheel_rest: f32 = 0.0,
     pub focus: app.TableId = .Profiles,
     pub menu_x: f32 = 0.0,
     pub menu_y: f32 = 0.0,
-    pub width: f32 = 1280.0,
-    pub height: f32 = 760.0,
-    /// Events received by the toolkit callback, handled by the main loop.
+
+    // Per-window logical sizes and GPU icon atlases.
+    pub win_w: Vec<f32>,
+    pub win_h: Vec<f32>,
+    pub win_icons: Vec<WindowIcons>,
+
+    // Interactive layout state.
+    pub tree_width: f32 = 148.0,
+    pub scanner_split: f32 = 0.58,
+    pub collapsed_folders: Vec<u64>,
+    pub find_dropdown_open: bool = false,
+    pub combo_open: Option<app.FieldId> = .None,
+
+    // Resizable column widths per table.
+    pub profile_cols: Vec<f32>,
+    pub sets_cols: Vec<f32>,
+    pub roms_cols: Vec<f32>,
+    pub log_cols: Vec<f32>,
+
+    // Active drag state.
+    pub drag_table: Option<app.TableId> = .None,
+    pub drag_col: u64 = 0,
+    pub drag_start_x: f32 = 0.0,
+    pub drag_start_w: f32 = 0.0,
+    pub drag_tree_split: bool = false,
+    pub drag_tree_start_x: f32 = 0.0,
+    pub drag_tree_start_w: f32 = 0.0,
+    pub drag_scanner_split: bool = false,
+    pub drag_scanner_start_y: f32 = 0.0,
+    pub drag_scanner_start_ratio: f32 = 0.58,
+
     pub queue: Vec<Event>,
+    pub quit_requested: bool = false,
+}
+
+pub fn default_profile_widths(core: app.State) -> Vec<f32> {
+    let cols: Vec<app.Column> = app.profile_columns(core)
+    let out: Vec<f32> = Vec.new()
+    for c in cols {
+        out.push(c.width.to_f32())
+    }
+    out
 }
 
 pub fn new_gui(move core: app.State) -> Gui {
@@ -55,35 +189,238 @@ pub fn new_gui(move core: app.State) -> Gui {
         first.push(0)
         seen.push(std.u64.MAX)
     }
-    Gui { core: move core, first: move first, seen: move seen, queue: Vec.new() }
+    let win_w: Vec<f32> = Vec.new()
+    let win_h: Vec<f32> = Vec.new()
+    let win_icons: Vec<WindowIcons> = Vec.new()
+    for i in 0..WIN_COUNT {
+        let sz: ui.Size = default_window_size(core, win_id_from_index(i))
+        win_w.push(sz.w)
+        win_h.push(sz.h)
+        win_icons.push(empty_window_icons())
+    }
+    let tw: f32 = std.num.min(std.num.max(core.library.settings.tree_width.to_f32(), 120.0), 480.0)
+    let sp: f32 = std.num.min(std.num.max(core.library.settings.scanner_split_permille.to_f32() / 1000.0, 0.25), 0.80)
+    let pcols: Vec<f32> = default_profile_widths(core)
+    Gui {
+        core: move core,
+        first: move first,
+        seen: move seen,
+        win_w: move win_w,
+        win_h: move win_h,
+        win_icons: move win_icons,
+        tree_width: tw,
+        scanner_split: sp,
+        collapsed_folders: Vec.new(),
+        profile_cols: move pcols,
+        sets_cols: [390.0, 175.0, 96.0, 100.0, 150.0],
+        roms_cols: [260.0, 96.0, 92.0, 230.0, 290.0],
+        log_cols: [274.0, 322.0],
+        queue: Vec.new(),
+    }
 }
 
-priv fn last_first(slot: Slot) -> u64 {
-    if slot.rows > slot.visible { slot.rows - slot.visible } else { 0 }
+pub fn icons_for(g: Gui, id: WinId) -> WindowIcons {
+    let i: u64 = win_index(id)
+    if i < g.win_icons.len() { g.win_icons[i].clone() } else { empty_window_icons() }
 }
 
-priv fn slot_of(g: Gui, table: app.TableId) -> Option<Slot> {
-    for slot in grid_slots(app.screen(g.core), g.width, g.height) {
-        if slot.table == table {
-            return .Some(slot)
+pub fn set_window_icons(mut g: Gui, id: WinId, move icons: WindowIcons) {
+    let i: u64 = win_index(id)
+    if i < g.win_icons.len() {
+        g.win_icons[i] = move icons
+    }
+}
+
+pub fn clear_window_icons(mut g: Gui, id: WinId) {
+    set_window_icons(mut g, id, empty_window_icons())
+}
+
+pub fn table_col_widths(g: Gui, id: app.TableId, declared: Vec<app.Column>, avail_w: f32) -> Vec<f32> {
+    let base: Vec<f32> = match id {
+        .Profiles => g.profile_cols.clone(),
+        .Sets => g.sets_cols.clone(),
+        .Roms => g.roms_cols.clone(),
+        .Log => g.log_cols.clone(),
+        _ => {
+            let out: Vec<f32> = Vec.new()
+            for c in declared {
+                out.push(c.width.to_f32())
+            }
+            out
+        },
+    }
+    if base.len() != declared.len() {
+        let out: Vec<f32> = Vec.new()
+        for c in declared {
+            out.push(c.width.to_f32())
+        }
+        return out
+    }
+    // Stretch the final column slightly only for non-Profiles tables if slack remains.
+    if id != .Profiles && !base.is_empty() {
+        let sum: f32 = 0.0
+        for w in base {
+            sum += w
+        }
+        if sum < avail_w {
+            let last: u64 = base.len() - 1
+            base[last] += avail_w - sum
         }
     }
-    .None
+    base
 }
 
-/// Scrolls each grid whose cursor moved so the cursor is visible again.
+priv fn set_col_width(mut g: Gui, table: app.TableId, col: u64, width: f32) {
+    let clamped: f32 = std.num.min(std.num.max(width, 36.0), 1200.0)
+    match table {
+        .Profiles => {
+            if col < g.profile_cols.len() { g.profile_cols[col] = clamped }
+        },
+        .Sets => {
+            if col < g.sets_cols.len() { g.sets_cols[col] = clamped }
+        },
+        .Roms => {
+            if col < g.roms_cols.len() { g.roms_cols[col] = clamped }
+        },
+        .Log => {
+            if col < g.log_cols.len() { g.log_cols[col] = clamped }
+        },
+        _ => {},
+    }
+}
+
+priv fn get_col_width(g: Gui, table: app.TableId, col: u64) -> f32 {
+    match table {
+        .Profiles => if col < g.profile_cols.len() { g.profile_cols[col] } else { 100.0 },
+        .Sets => if col < g.sets_cols.len() { g.sets_cols[col] } else { 100.0 },
+        .Roms => if col < g.roms_cols.len() { g.roms_cols[col] } else { 100.0 },
+        .Log => if col < g.log_cols.len() { g.log_cols[col] } else { 100.0 },
+        _ => 100.0,
+    }
+}
+
+pub fn rows_in(height: f32) -> u64 {
+    let body: f32 = height - HEADER_H - 2.0
+    if body < ROW_H { 1 } else { (body / ROW_H).to_u64() }
+}
+
+pub fn visible_tree_nodes(g: Gui) -> Vec<app.TreeNode> {
+    let all: Vec<app.TreeNode> = app.folder_tree(g.core)
+    let out: Vec<app.TreeNode> = Vec.new()
+    let hidden_depth: Option<u64> = .None
+    for node in all {
+        if hidden_depth is .Some(d) {
+            if node.depth > d {
+                continue
+            }
+            hidden_depth = .None
+        }
+        out.push(node.clone())
+        if g.collapsed_folders.contains(node.id) {
+            hidden_depth = .Some(node.depth)
+        }
+    }
+    out
+}
+
+pub fn clamp_tree_width(w: f32) -> f32 {
+    std.num.min(std.num.max(w, 120.0), 480.0)
+}
+
+pub fn clamp_scanner_split(r: f32) -> f32 {
+    std.num.min(std.num.max(r, 0.25), 0.80)
+}
+
+pub fn scanner_grid_heights(body_h: f32, ratio: f32) -> (f32, f32) {
+    // Subtract: subtab + set heading + set counter + splitter + rom heading + rom counter.
+    let fixed: f32 = SUBTAB_H + 22.0 + COUNTER_BAR_H + SPLITTER_W + 20.0 + COUNTER_BAR_H + 8.0
+    let free: f32 = std.num.max(body_h - fixed, 120.0)
+    let top: f32 = std.num.max(free * clamp_scanner_split(ratio), HEADER_H + ROW_H * 2.0)
+    let bot: f32 = std.num.max(free - top, HEADER_H + ROW_H * 2.0)
+    (top, bot)
+}
+
+priv fn table_row_count(g: Gui, table: app.TableId) -> u64 {
+    match table {
+        .Profiles => g.core.rows.len(),
+        .Sets => if g.core.tab < g.core.tabs.len() { g.core.tabs[g.core.tab].visible.len() } else { 0 },
+        .Roms => if g.core.tab < g.core.tabs.len() { g.core.tabs[g.core.tab].visible_roms.len() } else { 0 },
+        .BuilderSets => g.core.builder.dat.games.len(),
+        .BuilderRoms => {
+            let s: u64 = g.core.builder.set_cursor
+            if s < g.core.builder.dat.games.len() { g.core.builder.dat.games[s].roms.len() } else { 0 }
+        },
+        .Log => app.filtered_log_indices(g.core).len(),
+        .Directories => app.dialog_directories(g.core).len(),
+        .Statistics => g.core.library.profiles.len(),
+    }
+}
+
+priv fn table_visible_rows(g: Gui, table: app.TableId) -> u64 {
+    let mh: f32 = g.win_h[win_index(.Main)]
+    let body_h: f32 = std.num.max(mh - TABBAR_H - TOOLBAR_H - STATUS_H - 6.0, 180.0)
+    match table {
+        .Profiles => rows_in(std.num.max(body_h - COUNTER_BAR_H, 60.0)),
+        .Sets => {
+            let (top, _bot) = scanner_grid_heights(body_h, g.scanner_split)
+            rows_in(top)
+        },
+        .Roms => {
+            let (_top, bot) = scanner_grid_heights(body_h, g.scanner_split)
+            rows_in(bot)
+        },
+        .Log => rows_in(std.num.max(g.win_h[win_index(.Log)] - COUNTER_BAR_H - 8.0, 60.0)),
+        .Directories => 4,
+        .BuilderSets => 8,
+        .BuilderRoms => 8,
+        .Statistics => rows_in(std.num.max(body_h - 140.0, 80.0)),
+    }
+}
+
+priv fn table_cursor(g: Gui, table: app.TableId) -> Option<u64> {
+    match table {
+        .Profiles => if g.core.rows.is_empty() { .None } else { .Some(g.core.cursor) },
+        .Sets => if g.core.tab < g.core.tabs.len() && !g.core.tabs[g.core.tab].visible.is_empty() { .Some(g.core.tabs[g.core.tab].cursor) } else { .None },
+        .Roms => if g.core.tab < g.core.tabs.len() && !g.core.tabs[g.core.tab].visible_roms.is_empty() { .Some(g.core.tabs[g.core.tab].rom_cursor) } else { .None },
+        .BuilderSets => if g.core.builder.dat.games.is_empty() { .None } else { .Some(g.core.builder.set_cursor) },
+        .BuilderRoms => {
+            let s: u64 = g.core.builder.set_cursor
+            if s < g.core.builder.dat.games.len() && !g.core.builder.dat.games[s].roms.is_empty() { .Some(g.core.builder.rom_cursor) } else { .None }
+        },
+        .Log => {
+            let n: u64 = app.filtered_log_indices(g.core).len()
+            if n == 0 { .None } else { .Some(std.num.min(g.core.scan_dialog.log_cursor, n - 1)) }
+        },
+        .Directories => {
+            let n: u64 = app.dialog_directories(g.core).len()
+            if n == 0 { .None } else { .Some(std.num.min(g.core.scan_dialog.directory_cursor, n - 1)) }
+        },
+        .Statistics => .None,
+    }
+}
+
+priv fn clamp_first(rows: u64, visible: u64, first: u64) -> u64 {
+    let last: u64 = if rows > visible { rows - visible } else { 0 }
+    std.num.min(first, last)
+}
+
 pub fn follow(mut g: Gui) {
-    for slot in grid_slots(app.screen(g.core), g.width, g.height) {
-        let i: u64 = table_index(slot.table)
-        let first: u64 = std.num.min(g.first[i], last_first(slot))
-        if slot.cursor is .Some(cursor) {
-            let mark: u64 = slot.serial * 1_000_003 + cursor
+    let tables: Vec<app.TableId> = [.Profiles, .Sets, .Roms, .BuilderSets, .BuilderRoms, .Log, .Directories, .Statistics]
+    for table in tables {
+        let i: u64 = table_index(table)
+        let rows: u64 = table_row_count(g, table)
+        let vis: u64 = table_visible_rows(g, table)
+        let first: u64 = clamp_first(rows, vis, g.first[i])
+        if table == .Log && g.core.scan_dialog.log_autoscroll && rows > vis {
+            first = rows - vis
+        } else if table_cursor(g, table) is .Some(cursor) {
+            let mark: u64 = g.core.scroll_serial * 1_000_003 + cursor
             if g.seen[i] != mark {
                 g.seen[i] = mark
                 if cursor < first {
                     first = cursor
-                } else if cursor >= first + slot.visible {
-                    first = cursor + 1 - slot.visible
+                } else if cursor >= first + vis {
+                    first = cursor + 1 - vis
                 }
             }
         }
@@ -93,59 +430,31 @@ pub fn follow(mut g: Gui) {
 
 priv fn scroll_by(mut g: Gui, table: app.TableId, dy: f32) {
     let i: u64 = table_index(table)
-    let rows: f32 = g.wheel_rest + dy / WHEEL_ROW
-    let whole: i64 = rows.to_i64()
-    g.wheel_rest = rows - whole.to_f32()
-    if slot_of(g, table) is .Some(slot) {
-        let first: u64 = std.num.min(g.first[i], last_first(slot))
-        g.first[i] = if whole < 0 {
-            let back: u64 = (0 - whole).to_u64()
-            if back > first { 0 } else { first - back }
-        } else {
-            std.num.min(first + whole.to_u64(), last_first(slot))
-        }
+    let rows_f: f32 = g.wheel_rest + dy / WHEEL_ROW
+    let whole: i64 = rows_f.to_i64()
+    g.wheel_rest = rows_f - whole.to_f32()
+    let rows: u64 = table_row_count(g, table)
+    let vis: u64 = table_visible_rows(g, table)
+    let last: u64 = if rows > vis { rows - vis } else { 0 }
+    let first: u64 = std.num.min(g.first[i], last)
+    g.first[i] = if whole < 0 {
+        let back: u64 = (0 - whole).to_u64()
+        if back > first { 0 } else { first - back }
+    } else {
+        std.num.min(first + whole.to_u64(), last)
     }
 }
 
 priv fn scroll_to(mut g: Gui, table: app.TableId, ratio: f32) {
-    if slot_of(g, table) is .Some(slot) {
-        let clamped: f32 = std.num.min(std.num.max(ratio, 0.0), 1.0)
-        let target: u64 = (clamped * last_first(slot).to_f32() + 0.5).to_u64()
-        g.first[table_index(table)] = std.num.min(target, last_first(slot))
-    }
+    let rows: u64 = table_row_count(g, table)
+    let vis: u64 = table_visible_rows(g, table)
+    let last: u64 = if rows > vis { rows - vis } else { 0 }
+    let clamped: f32 = std.num.min(std.num.max(ratio, 0.0), 1.0)
+    g.first[table_index(table)] = std.num.min((clamped * last.to_f32() + 0.5).to_u64(), last)
 }
 
-/// The grid the keyboard talks to: the last one clicked, else the first on screen.
-priv fn keyboard_slot(g: Gui) -> Option<Slot> {
-    if slot_of(g, g.focus) is .Some(slot) {
-        return .Some(slot)
-    }
-    for slot in grid_slots(app.screen(g.core), g.width, g.height) {
-        return .Some(slot)
-    }
-    .None
-}
-
-priv fn activate(mut g: Gui) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
-    let screen: app.Screen = app.screen(g.core)
-    if screen.dialog is .Some(dialog) {
-        for button in dialog.buttons {
-            if button.command == .DialogOk && button.enabled {
-                app.update(mut g.core, app.Msg.Run { command: .DialogOk })
-                return
-            }
-        }
-        return
-    }
-    if keyboard_slot(g) is .Some(slot) {
-        if slot.cursor is .Some(row) {
-            app.update(mut g.core, app.Msg.RowOpen { table: slot.table, row })
-        }
-    }
-}
-
-/// The toolkit callback cannot use system services, so it only records what happened. Typed text
-/// is applied right away: a frame drawn with the old value would undo it.
+/// Pure event callback hook invoked inside `Runner.next` (no system effects).
+/// Applies text edits immediately so the next frame never overwrites typed characters.
 pub fn receive(mut g: Gui, move event: Event) {
     if event is .App(msg) {
         if msg is .Edit { field, value } {
@@ -155,54 +464,213 @@ pub fn receive(mut g: Gui, move event: Event) {
     g.queue.push(move event)
 }
 
-/// Handles everything `receive` recorded, in order. True when there was anything.
+priv fn handle_event(mut g: Gui, event: Event) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    match event {
+        .App(msg) => {
+            g.find_dropdown_open = false
+            g.combo_open = .None
+            app.update(mut g.core, msg.clone())
+        },
+        .CloseWin { id } => {
+            if id == .Main {
+                g.quit_requested = true
+            } else {
+                app.update(mut g.core, .CloseWindow { window: win_to_app_kind(id) })
+            }
+        },
+        .AcceptWin { id } => {
+            if id != .Main {
+                app.update(mut g.core, .AcceptWindow { window: win_to_app_kind(id) })
+            }
+        },
+        .Press { table, row, right, open, toggle, range, x, y } => {
+            g.find_dropdown_open = false
+            g.combo_open = .None
+            g.focus = table
+            if right {
+                g.menu_x = x
+                g.menu_y = y
+                app.update(mut g.core, .RowMenu { table, row })
+            } else if open {
+                app.update(mut g.core, .RowOpen { table, row })
+            } else {
+                app.update(mut g.core, .RowClick { table, row, toggle, range })
+            }
+        },
+        .Wheel { table, dy } => { scroll_by(mut g, table, dy) },
+        .DragScroll { table, ratio } => { scroll_to(mut g, table, ratio) },
+        .Step { table, delta } => {
+            let t: app.TableId = if table == .Profiles { g.focus } else { table }
+            app.update(mut g.core, .MoveCursor { table: t, delta })
+        },
+        .Page { table, direction } => {
+            let t: app.TableId = if table == .Profiles { g.focus } else { table }
+            let step: i64 = std.num.max(table_visible_rows(g, t), 1).to_i64() * direction
+            app.update(mut g.core, .MoveCursor { table: t, delta: step })
+        },
+        .Activate { id } => {
+            if id == .Main {
+                if table_cursor(g, g.focus) is .Some(row) {
+                    app.update(mut g.core, .RowOpen { table: g.focus, row })
+                }
+            } else {
+                app.update(mut g.core, .AcceptWindow { window: win_to_app_kind(id) })
+            }
+        },
+        .Dismiss { id } => {
+            if g.find_dropdown_open || g.combo_open.is_some() || g.core.menu_table.is_some() {
+                g.find_dropdown_open = false
+                g.combo_open = .None
+                app.update(mut g.core, .CloseMenu)
+            } else if id != .Main {
+                app.update(mut g.core, .CloseWindow { window: win_to_app_kind(id) })
+            }
+        },
+        .ToggleFolderExpand { folder_id } => {
+            if g.collapsed_folders.contains(folder_id) {
+                let kept: Vec<u64> = Vec.new()
+                for x in g.collapsed_folders {
+                    if x != folder_id { kept.push(x) }
+                }
+                g.collapsed_folders = move kept
+            } else {
+                g.collapsed_folders.push(folder_id)
+            }
+        },
+        .ToggleFindDropdown => {
+            g.combo_open = .None
+            g.find_dropdown_open = !g.find_dropdown_open
+        },
+        .PickFindScope { index } => {
+            g.find_dropdown_open = false
+            app.update(mut g.core, .Choose { field: .FindScope, index })
+        },
+        .ToggleCombo { field } => {
+            g.find_dropdown_open = false
+            if g.combo_open == .Some(field) {
+                g.combo_open = .None
+            } else {
+                g.combo_open = .Some(field)
+            }
+        },
+        .PickCombo { field, index } => {
+            g.combo_open = .None
+            app.update(mut g.core, .Choose { field, index })
+        },
+        .ClosePopups => {
+            g.find_dropdown_open = false
+            g.combo_open = .None
+            app.update(mut g.core, .CloseMenu)
+        },
+        .ColDrag { table, col, kind, x } => {
+            match kind {
+                .Start => {
+                    g.drag_table = .Some(table)
+                    g.drag_col = col
+                    g.drag_start_x = x
+                    g.drag_start_w = get_col_width(g, table, col)
+                },
+                .Move => {
+                    if g.drag_table == .Some(table) && g.drag_col == col {
+                        set_col_width(mut g, table, col, g.drag_start_w + (x - g.drag_start_x))
+                    }
+                },
+                .End => {
+                    if g.drag_table == .Some(table) && g.drag_col == col {
+                        set_col_width(mut g, table, col, g.drag_start_w + (x - g.drag_start_x))
+                        if table == .Profiles {
+                            let widths: Vec<u64> = Vec.new()
+                            for w in g.profile_cols {
+                                widths.push(std.num.max(w, 36.0).to_u64())
+                            }
+                            app.update(mut g.core, .SetProfileColumns { widths })
+                        }
+                    }
+                    g.drag_table = .None
+                },
+                .Cancel => { g.drag_table = .None },
+            }
+        },
+        .TreeSplitDrag { kind, x } => {
+            match kind {
+                .Start => {
+                    g.drag_tree_split = true
+                    g.drag_tree_start_x = x
+                    g.drag_tree_start_w = g.tree_width
+                },
+                .Move => {
+                    if g.drag_tree_split {
+                        g.tree_width = clamp_tree_width(g.drag_tree_start_w + (x - g.drag_tree_start_x))
+                    }
+                },
+                .End => {
+                    if g.drag_tree_split {
+                        g.tree_width = clamp_tree_width(g.drag_tree_start_w + (x - g.drag_tree_start_x))
+                        app.update(mut g.core, .SaveLayout {
+                            tree_width: g.tree_width.to_u64(),
+                            scanner_split_permille: (g.scanner_split * 1000.0).to_u64(),
+                        })
+                    }
+                    g.drag_tree_split = false
+                },
+                .Cancel => { g.drag_tree_split = false },
+            }
+        },
+        .ScannerSplitDrag { kind, y } => {
+            match kind {
+                .Start => {
+                    g.drag_scanner_split = true
+                    g.drag_scanner_start_y = y
+                    g.drag_scanner_start_ratio = g.scanner_split
+                },
+                .Move => {
+                    if g.drag_scanner_split {
+                        let body_h: f32 = std.num.max(g.win_h[win_index(.Main)] - 140.0, 200.0)
+                        g.scanner_split = clamp_scanner_split(g.drag_scanner_start_ratio + (y - g.drag_scanner_start_y) / body_h)
+                    }
+                },
+                .End => {
+                    if g.drag_scanner_split {
+                        let body_h: f32 = std.num.max(g.win_h[win_index(.Main)] - 140.0, 200.0)
+                        g.scanner_split = clamp_scanner_split(g.drag_scanner_start_ratio + (y - g.drag_scanner_start_y) / body_h)
+                        app.update(mut g.core, .SaveLayout {
+                            tree_width: g.tree_width.to_u64(),
+                            scanner_split_permille: (g.scanner_split * 1000.0).to_u64(),
+                        })
+                    }
+                    g.drag_scanner_split = false
+                },
+                .Cancel => { g.drag_scanner_split = false },
+            }
+        },
+        .WindowResized { id, w, h } => {
+            let i: u64 = win_index(id)
+            if i < g.win_w.len() && w > 10.0 && h > 10.0 {
+                g.win_w[i] = w
+                g.win_h[i] = h
+            }
+        },
+    }
+}
+
 pub fn drain(mut g: Gui) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     if g.queue.is_empty() {
         return false
     }
     let pending: Vec<Event> = std.mem.replace(mut g.queue, Vec.new())
     for event in pending {
-        handle(mut g, event.clone())
+        handle_event(mut g, event)
     }
+    follow(mut g)
     true
 }
 
-priv fn handle(mut g: Gui, move event: Event) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
-    match event {
-        .App(msg) => { app.update(mut g.core, move msg) },
-        .Press { table, row, right, open, toggle, range, x, y } => {
-            g.focus = table
-            if right {
-                g.menu_x = x
-                g.menu_y = y
-                app.update(mut g.core, app.Msg.RowMenu { table, row })
-            } else if open {
-                app.update(mut g.core, app.Msg.RowOpen { table, row })
-            } else {
-                app.update(mut g.core, app.Msg.RowClick { table, row, toggle, range })
-            }
-        },
-        .Wheel { table, dy } => { scroll_by(mut g, table, dy) },
-        .Drag { table, ratio } => { scroll_to(mut g, table, ratio) },
-        .Step { delta } => {
-            if keyboard_slot(g) is .Some(slot) {
-                app.update(mut g.core, app.Msg.MoveCursor { table: slot.table, delta })
-            }
-        },
-        .Page { direction } => {
-            if keyboard_slot(g) is .Some(slot) {
-                app.update(mut g.core, app.Msg.MoveCursor { table: slot.table, delta: direction * slot.visible.to_i64() })
-            }
-        },
-        .Activate => { activate(mut g) },
-        .Dismiss => {
-            let screen: app.Screen = app.screen(g.core)
-            if !screen.menu.is_empty() {
-                app.update(mut g.core, app.Msg.CloseMenu)
-            } else if screen.dialog.is_some() {
-                app.update(mut g.core, app.Msg.Run { command: .DialogClose })
-            }
-        },
+pub fn cursor_for_drag(g: Gui) -> ui.PointerCursor {
+    if g.drag_table.is_some() || g.drag_tree_split {
+        .ResizeEW
+    } else if g.drag_scanner_split {
+        .ResizeNS
+    } else {
+        .Default
     }
-    follow(mut g)
 }

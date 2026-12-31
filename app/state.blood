@@ -31,7 +31,7 @@ pub struct Tab {
     pub cursor: u64 = 0
     pub visible_roms: Vec<u64> = Vec.new()
     pub rom_cursor: u64 = 0
-    pub sort_column: Option<u64> = Option.None
+    pub sort_column: Option<u64> = Option.Some(0)
     pub sort_descending: bool = false
     pub show_complete: bool = true
     pub show_partial: bool = true
@@ -50,6 +50,7 @@ pub struct ScanRun {
 /// Contents of the scan window.
 pub struct ScanDialog {
     pub show_log: bool = false
+    pub rebuild_mode: bool = false
     pub log: Vec<rom.LogLine> = Vec.new()
     pub plan: Option<rom.FixPlan> = Option.None
     pub action: str = ""
@@ -57,6 +58,10 @@ pub struct ScanDialog {
     pub sources: Vec<str> = Vec.new()
     pub directory_cursor: u64 = 0
     pub log_cursor: u64 = 0
+    pub log_show_good: bool = true
+    pub log_show_warn: bool = true
+    pub log_show_error: bool = true
+    pub log_autoscroll: bool = true
 }
 
 pub struct Builder {
@@ -86,9 +91,13 @@ pub struct State {
     pub selected: Vec<u64> = Vec.new()
     pub cursor: u64 = 0
     pub scroll_serial: u64 = 0
-    pub sort_column: Option<u64> = Option.None
+    pub sort_column: Option<u64> = Option.Some(0)
     pub sort_descending: bool = false
     pub find: str = ""
+    pub show_prof_complete: bool = true
+    pub show_prof_partial: bool = true
+    pub show_prof_empty: bool = true
+    pub show_prof_unscanned: bool = true
 
     // Scanner view
     pub tabs: Vec<Tab> = Vec.new()
@@ -98,7 +107,15 @@ pub struct State {
 
     pub builder: Builder = Builder {}
 
-    // Dialogs
+    // Detached secondary OS windows
+    pub scan_open: bool = false
+    pub log_open: bool = false
+    pub settings_open: bool = false
+    pub properties_open: bool = false
+    pub help_open: bool = false
+    pub stay_on_top: bool = false
+
+    // Prompt dialogs (NewFolder, ConfirmRemove, Message, PathInput)
     pub dialog: DialogKind = .None
     /// The dialog a message or path prompt returns to.
     pub dialog_below: DialogKind = .None

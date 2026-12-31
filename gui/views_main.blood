@@ -1,0 +1,509 @@
+/// Main window layout matching Romulus 0.049 (Profiles, Scanner, Builder, Statistics, offline tabs).
+namespace gui
+
+priv fn draw_top_tabs(mut v: ui.View<Event>, s: Styles, icons: WindowIcons, g: Gui, vw: f32) {
+    v.row("top_tabs", ui.Box { style: s.tab_strip, w: .Fixed { pt: vw }, h: .Fixed { pt: TABBAR_H }, align: .End, pad: ui.Insets.xy(4.0, 0.0) }, |mut v| {
+        top_tab(mut v, s, icons, 0, .TabProfiles, "Profiles", g.core.view == .Profiles, .ShowProfiles)
+        top_tab(mut v, s, icons, 1, .TabScanner, "Scanner", g.core.view == .Scanner, .ShowScanner)
+        top_tab(mut v, s, icons, 2, .TabBuilder, "Builder", g.core.view == .Builder, .ShowBuilder)
+        top_tab(mut v, s, icons, 3, .TabNavigator, "Navigator", g.core.view == .Navigator, .ShowNavigator)
+        top_tab(mut v, s, icons, 4, .TabUpdater, "Updater", g.core.view == .Updater, .ShowUpdater)
+        top_tab(mut v, s, icons, 5, .TabStatistics, "Statistics", g.core.view == .Statistics, .ShowStatistics)
+        top_tab(mut v, s, icons, 6, .TabCommunity, "Community", g.core.view == .Community, .ShowCommunity)
+        top_tab(mut v, s, icons, 7, .TabSettings, "Settings", g.core.settings_open, .ShowSettings)
+        top_tab(mut v, s, icons, 8, .TabHelp, "Help", g.core.help_open, .ShowHelp)
+        v.spacer("rest", .Fill, .Fixed { pt: 1.0 })
+    })
+}
+
+priv fn draw_tree_chevron(mut v: ui.View<Event>, expanded: bool) {
+    v.canvas("ch", ui.Size { w: 10.0, h: 10.0 }, |mut c, _t| {
+        let st: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.1, ink: hue(0x606060) }
+        if expanded {
+            c.line(ui.canvas.Pt.new(2.0, 3.5), ui.canvas.Pt.new(5.0, 6.8), st)
+            c.line(ui.canvas.Pt.new(5.0, 6.8), ui.canvas.Pt.new(8.0, 3.5), st)
+        } else {
+            c.line(ui.canvas.Pt.new(3.5, 2.0), ui.canvas.Pt.new(6.8, 5.0), st)
+            c.line(ui.canvas.Pt.new(6.8, 5.0), ui.canvas.Pt.new(3.5, 8.0), st)
+        }
+    })
+}
+
+priv fn draw_folder_tree(mut v: ui.View<Event>, s: Styles, icons: WindowIcons, g: Gui, w: f32, h: f32) {
+    let nodes: Vec<app.TreeNode> = visible_tree_nodes(g)
+    v.scroll("tree", ui.Box { style: s.list_frame, w: .Fixed { pt: w }, h: .Fixed { pt: h }, pad: ui.Insets.all(2.0) }, |mut v| {
+        for i in 0..nodes.len() {
+            let node: app.TreeNode = nodes[i]
+            let has_kids: bool = app.folder_has_children(g.core, node.id)
+            let expanded: bool = !g.collapsed_folders.contains(node.id)
+            let indent: f32 = 2.0 + node.depth.to_f32() * 14.0
+            let ic: RomIcon = if node.id == app.ALL_FOLDERS || node.id == 0 {
+                .TreeAll
+            } else if has_kids && expanded {
+                .TreeFolderOpen
+            } else {
+                .TreeFolderClosed
+            }
+            let rstyle: ui.StyleId = if node.selected { s.row_sel } else { s.row }
+            v.row_ix(i, ui.Box { style: rstyle, w: .Fixed { pt: std.num.max(w - 6.0, 20.0) }, h: .Fixed { pt: 19.0 }, align: .Center, gap: 4.0 }, |mut v| {
+                v.spacer("in", .Fixed { pt: indent }, .Fixed { pt: 1.0 })
+                if has_kids {
+                    v.col("tw", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }, |mut v| {
+                        draw_tree_chevron(mut v, expanded)
+                    })
+                    v.on_click(Event.ToggleFolderExpand { folder_id: node.id })
+                } else {
+                    v.spacer("tw", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
+                }
+                draw_rom_icon(mut v, s, icons, "i", ic, 15.0, false)
+                v.text("l", node.label, s.text)
+            })
+            v.on_click(Event.App(.PickNode { id: node.id }))
+        }
+    })
+}
+
+priv fn draw_profiles_view(mut v: ui.View<Event>, s: Styles, icons: WindowIcons, g: Gui, w: f32, h: f32) {
+    let has: bool = !g.core.selected.is_empty()
+    let in_folder: bool = g.core.folder != app.ALL_FOLDERS && g.core.folder != 0
+    let idle: bool = !app.busy(g.core)
+    let body_h: f32 = std.num.max(h - TOOLBAR_H - COUNTER_BAR_H - 6.0, 100.0)
+    let tree_w: f32 = clamp_tree_width(g.tree_width)
+    let grid_w: f32 = std.num.max(w - tree_w - SPLITTER_W - 6.0, 160.0)
+    let (green, yellow, red, gray, shared) = app.profile_folder_totals(g.core)
+
+    v.col("profiles", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 2.0, pad: ui.Insets.xy(2.0, 1.0) }, |mut v| {
+        // Classic single-row icon toolbar + right-aligned Find description bar.
+        v.row("tb", ui.Box { style: s.chrome, w: .Fixed { pt: w - 4.0 }, h: .Fixed { pt: TOOLBAR_H }, align: .Center, gap: 3.0, pad: ui.Insets.xy(2.0, 0.0) }, |mut v| {
+            speed_btn(mut v, s, icons, "imp", .ImportDat, "Import DAT", BtnState { enabled: idle }, Event.App(.Run { command: .ImportDat }))
+            speed_btn(mut v, s, icons, "mame", .ImportMame, "Import DAT from MAME (offline)", BtnState { enabled: false }, Event.App(.Run { command: .Nothing }))
+            bevel_v(mut v, s, "s1", 20.0)
+            speed_btn(mut v, s, icons, "newf", .NewFolder, "Add new folder", BtnState { enabled: idle }, Event.App(.Run { command: .NewFolder }))
+            speed_btn(mut v, s, icons, "load", .LoadProfiles, "Load selected profiles", BtnState { enabled: has }, Event.App(.Run { command: .LoadProfiles }))
+            bevel_v(mut v, s, "s2", 20.0)
+            speed_btn(mut v, s, icons, "prop", .Properties, "Properties", BtnState { enabled: has && idle }, Event.App(.Run { command: .ShowProperties }))
+            speed_btn(mut v, s, icons, "del", .Delete, "Delete", BtnState { enabled: (has || in_folder) && idle }, Event.App(.Run { command: .RemoveSelected }))
+            bevel_v(mut v, s, "s3", 20.0)
+            speed_btn(mut v, s, icons, "bscan", .BatchScan, "Batch scan selected profiles", BtnState { enabled: has && idle }, Event.App(.Run { command: .BatchScan }))
+            speed_btn(mut v, s, icons, "rep", .Report, "Statistics", BtnState {}, Event.App(.Run { command: .ShowStatistics }))
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            v.text("fl", "Find description :", s.text)
+            win_input(mut v, s, "find", .Find, g.core.find, 198.0, 21.0)
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, Event.App(.Run { command: .FindNext }))
+            speed_btn(mut v, s, icons, "fn", .FindNext, "Find next", BtnState {}, Event.App(.Run { command: .FindNext }))
+            speed_btn(mut v, s, icons, "fp", .FindPrev, "Find previous", BtnState {}, Event.App(.Run { command: .FindPrevious }))
+        })
+        // TreeView + draggable splitter + 10-column Profiles table.
+        v.row("split", ui.Box { w: .Fixed { pt: w - 4.0 }, h: .Fixed { pt: body_h } }, |mut v| {
+            draw_folder_tree(mut v, s, icons, g, tree_w, body_h)
+            v.col("tsplit", ui.Box { style: s.splitter, w: .Fixed { pt: SPLITTER_W }, h: .Fixed { pt: body_h } }, |mut v| {
+                v.spacer("s", .Fixed { pt: SPLITTER_W }, .Fixed { pt: body_h })
+            })
+            v.on_drag(|e| .Some(Event.TreeSplitDrag { kind: e.kind, x: e.x }))
+            let ptable: app.Table = app.Table {
+                id: .Profiles,
+                columns: app.profile_columns(g.core),
+                rows: g.core.rows.len(),
+                cursor: if g.core.rows.is_empty() { .None } else { .Some(g.core.cursor) },
+                cursor_serial: g.core.scroll_serial,
+                sort_column: g.core.sort_column,
+                sort_descending: g.core.sort_descending,
+            }
+            draw_table(mut v, s, icons, g, ptable, grid_w, body_h, TableOpts {})
+        })
+        // Bottom counter bar (4 smiley toggles left, Shared / Selected / Showing right).
+        v.row("cnt", ui.Box { style: s.chrome, w: .Fixed { pt: w - 4.0 }, h: .Fixed { pt: COUNTER_BAR_H }, align: .Center, gap: 6.0, pad: ui.Insets.xy(2.0, 0.0) }, |mut v| {
+            sunken_counter(mut v, s, icons, "cg", .FaceGreen, green, "Show complete profiles", g.core.show_prof_complete, Event.App(.Run { command: .ToggleProfileComplete }))
+            sunken_counter(mut v, s, icons, "cy", .FaceYellow, yellow, "Show incomplete profiles", g.core.show_prof_partial, Event.App(.Run { command: .ToggleProfilePartial }))
+            sunken_counter(mut v, s, icons, "cr", .FaceRed, red, "Show empty profiles", g.core.show_prof_empty, Event.App(.Run { command: .ToggleProfileEmpty }))
+            sunken_counter(mut v, s, icons, "cx", .FaceGray, gray, "Show unscanned profiles", g.core.show_prof_unscanned, Event.App(.Run { command: .ToggleProfileUnscanned }))
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            sunken_note(mut v, s, "sh", 118.0, "Shared $shared / ${g.core.rows.len()}")
+            sunken_note(mut v, s, "sel", 84.0, "Selected ${g.core.selected.len()}")
+            sunken_note(mut v, s, "show", 128.0, "Showing ${app.four_digits(g.core.rows.len())} / ${app.four_digits(g.core.library.profiles.len())}")
+        })
+    })
+}
+
+priv fn draw_scanner_view(mut v: ui.View<Event>, s: Styles, icons: WindowIcons, g: Gui, w: f32, h: f32) {
+    let t: u64 = g.core.tab
+    let loaded: bool = t < g.core.tabs.len()
+    let idle: bool = !app.busy(g.core)
+    let scopes: Vec<str> = app.find_scopes()
+    let cur_scope: str = scopes[std.num.min(g.core.find_scope, scopes.len() - 1)].clone()
+    let body_h: f32 = std.num.max(h - TOOLBAR_H - 4.0, 120.0)
+    let main_w: f32 = std.num.max(w - RAIL_W - 8.0, 200.0)
+
+    v.col("scanner", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 2.0, pad: ui.Insets.xy(2.0, 1.0) }, |mut v| {
+        // Scanner single-row icon toolbar + right-aligned Find scope combobox & input.
+        v.row("tb", ui.Box { style: s.chrome, w: .Fixed { pt: w - 4.0 }, h: .Fixed { pt: TOOLBAR_H }, align: .Center, gap: 3.0, pad: ui.Insets.xy(2.0, 0.0) }, |mut v| {
+            speed_btn(mut v, s, icons, "scan", .Scan, "Scan", BtnState { enabled: loaded && idle }, Event.App(.Run { command: .OpenScanner }))
+            speed_btn(mut v, s, icons, "sall", .ScanAll, "Batch scan", BtnState { enabled: loaded && idle }, Event.App(.Run { command: .BatchScan }))
+            bevel_v(mut v, s, "s1", 20.0)
+            speed_btn(mut v, s, icons, "reb", .Rebuild, "Rebuild from path", BtnState { enabled: loaded && idle }, Event.App(.Run { command: .RebuildFromPath }))
+            speed_btn(mut v, s, icons, "emu", .Emulators, "Open ROM folder", BtnState { enabled: loaded }, Event.App(.Run { command: .OpenRomFolder }))
+            bevel_v(mut v, s, "s2", 20.0)
+            speed_btn(mut v, s, icons, "miss", .Report, "Save missing list", BtnState { enabled: loaded }, Event.App(.Run { command: .SaveMissingList }))
+            speed_btn(mut v, s, icons, "fix", .FixDat, "Save fixDAT", BtnState { enabled: loaded }, Event.App(.Run { command: .SaveFixDat }))
+            bevel_v(mut v, s, "s3", 20.0)
+            speed_btn(mut v, s, icons, "snd", .SendToBuilder, "Send to builder", BtnState { enabled: loaded }, Event.App(.Run { command: .SendToBuilder }))
+            speed_btn(mut v, s, icons, "log", .BtnLog, "Toggle log window", BtnState { active: g.core.log_open }, Event.App(.Run { command: .ShowLog }))
+            bevel_v(mut v, s, "s4", 20.0)
+            speed_btn(mut v, s, icons, "cls", .CloseTab, "Close current tab", BtnState { enabled: loaded && idle }, Event.App(.Run { command: .CloseTab }))
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            v.text("fl", "Find :", s.text)
+            win_combobox(mut v, s, icons, "scope", .None, cur_scope, 118.0, 21.0, Event.ToggleFindDropdown)
+            win_input(mut v, s, "find", .Find, g.core.find_set, 180.0, 21.0)
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, Event.App(.Run { command: .FindNext }))
+            speed_btn(mut v, s, icons, "fn", .FindNext, "Find next", BtnState { enabled: loaded }, Event.App(.Run { command: .FindNext }))
+            speed_btn(mut v, s, icons, "fp", .FindPrev, "Find previous", BtnState { enabled: loaded }, Event.App(.Run { command: .FindPrevious }))
+        })
+        if !loaded {
+            v.col("empty", ui.Box { style: s.list_frame, w: .Fixed { pt: w - 4.0 }, h: .Fixed { pt: body_h }, align: .Center, justify: .Center, gap: 6.0 }, |mut v| {
+                v.text("t1", "No profiles loaded.", s.bold)
+                v.text("t2", "Select a profile in Profiles and double-click it or press Load selected profiles.", s.soft)
+            })
+            return
+        }
+        // Profile sub-tab strip.
+        v.row("subtabs", ui.Box { w: .Fixed { pt: w - 4.0 }, h: .Fixed { pt: SUBTAB_H }, align: .End, gap: 2.0 }, |mut v| {
+            for i in 0..g.core.tabs.len() {
+                let active: bool = i == t
+                let st: ui.StyleId = if active { s.subtab_active } else { s.subtab_inactive }
+                let face: RomIcon = app_icon_to_rom(app.tab_face(g.core, i)) ?? .FaceGray
+                let label: str = if app.profile_index(g.core, g.core.tabs[i].profile) is .Some(p) { g.core.library.profiles[p].description.clone() } else { "Profile" }
+                v.row_ix(i, ui.Box { style: st, w: .Hug, max_w: 240.0, h: .Fixed { pt: if active { SUBTAB_H } else { SUBTAB_H - 2.0 } }, align: .Center, gap: 5.0, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
+                    draw_rom_icon(mut v, s, icons, "f", face, 14.0, false)
+                    v.text("l", label, s.text)
+                })
+                v.on_click(Event.App(.PickTab { index: i }))
+            }
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        })
+        let rest_h: f32 = std.num.max(body_h - SUBTAB_H, 100.0)
+        let (sets_h, roms_h) = scanner_grid_heights(body_h, g.scanner_split)
+        let tab: app.Tab = g.core.tabs[t]
+        let set_title: str = if !tab.visible.is_empty() { tab.data.dat.games[tab.game].description.clone() } else { "" }
+        let rom_title: str = if !tab.visible.is_empty() && tab.rom_cursor < tab.visible_roms.len() {
+            tab.data.dat.games[tab.game].roms[tab.visible_roms[tab.rom_cursor]].name.clone()
+        } else {
+            ""
+        }
+        let (sg, sy, sr) = app.set_folder_totals(g.core)
+        let (rh, rm) = app.rom_totals_here(g.core)
+
+        v.row("split_rail", ui.Box { w: .Fixed { pt: w - 4.0 }, h: .Fixed { pt: rest_h }, gap: 2.0 }, |mut v| {
+            // Left: Sets header/grid/counters + horizontal splitter + ROMs header/grid/counters.
+            v.col("grids", ui.Box { w: .Fixed { pt: main_w }, h: .Fixed { pt: rest_h } }, |mut v| {
+                v.row("shdr", ui.Box { w: .Fixed { pt: main_w }, h: .Fixed { pt: 22.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }, |mut v| {
+                    v.text("t", set_title, s.text)
+                })
+                let sets_table: app.Table = app.Table {
+                    id: .Sets,
+                    columns: [
+                        app.Column { title: "Description", width: 390 },
+                        app.Column { title: "Folder", width: 175 },
+                        app.Column { title: "Have files", width: 96, align: .Right },
+                        app.Column { title: "Total size", width: 100, align: .Right },
+                        app.Column { title: "Clone of", width: 150 },
+                    ],
+                    rows: tab.visible.len(),
+                    cursor: if tab.visible.is_empty() { .None } else { .Some(tab.cursor) },
+                    cursor_serial: g.core.scroll_serial,
+                    sort_column: tab.sort_column,
+                    sort_descending: tab.sort_descending,
+                }
+                draw_table(mut v, s, icons, g, sets_table, main_w, sets_h, TableOpts {})
+                v.row("scnt", ui.Box { style: s.chrome, w: .Fixed { pt: main_w }, h: .Fixed { pt: COUNTER_BAR_H }, align: .Center, gap: 6.0, pad: ui.Insets.xy(2.0, 0.0) }, |mut v| {
+                    sunken_counter(mut v, s, icons, "fg", .FolderGreen, sg, "Show complete sets", tab.show_complete, Event.App(.Run { command: .ToggleComplete }))
+                    sunken_counter(mut v, s, icons, "fy", .FolderYellow, sy, "Show partial sets", tab.show_partial, Event.App(.Run { command: .TogglePartial }))
+                    sunken_counter(mut v, s, icons, "fr", .FolderRed, sr, "Show empty sets", tab.show_empty, Event.App(.Run { command: .ToggleEmpty }))
+                    v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                    sunken_note(mut v, s, "sel", 84.0, "Selected 1")
+                    sunken_note(mut v, s, "show", 128.0, "Showing ${app.four_digits(tab.visible.len())} / ${app.four_digits(tab.data.dat.games.len())}")
+                })
+                v.row("hsplit", ui.Box { style: s.splitter, w: .Fixed { pt: main_w }, h: .Fixed { pt: SPLITTER_W } }, |mut v| {
+                    v.spacer("s", .Fixed { pt: main_w }, .Fixed { pt: SPLITTER_W })
+                })
+                v.on_drag(|e| .Some(Event.ScannerSplitDrag { kind: e.kind, y: e.y }))
+                v.row("rhdr", ui.Box { w: .Fixed { pt: main_w }, h: .Fixed { pt: 20.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }, |mut v| {
+                    v.text("t", rom_title, s.text)
+                })
+                let roms_table: app.Table = app.Table {
+                    id: .Roms,
+                    columns: [
+                        app.Column { title: "Filename", width: 260 },
+                        app.Column { title: "Size", width: 96, align: .Right },
+                        app.Column { title: "CRC32", width: 92 },
+                        app.Column { title: "MD5", width: 230 },
+                        app.Column { title: "SHA-1", width: 290 },
+                    ],
+                    rows: tab.visible_roms.len(),
+                    cursor: if tab.visible_roms.is_empty() { .None } else { .Some(tab.rom_cursor) },
+                    sort_column: .Some(0),
+                }
+                draw_table(mut v, s, icons, g, roms_table, main_w, roms_h, TableOpts {})
+                v.row("rcnt", ui.Box { style: s.chrome, w: .Fixed { pt: main_w }, h: .Fixed { pt: COUNTER_BAR_H }, align: .Center, gap: 6.0, pad: ui.Insets.xy(2.0, 0.0) }, |mut v| {
+                    sunken_counter(mut v, s, icons, "dg", .DotGreen, rh, "Show available ROMs", tab.show_have, Event.App(.Run { command: .ToggleHaveRoms }))
+                    sunken_counter(mut v, s, icons, "dr", .DotRed, rm, "Show missing ROMs", tab.show_missing, Event.App(.Run { command: .ToggleMissingRoms }))
+                    v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                    sunken_note(mut v, s, "rsel", 84.0, "Selected ${if tab.visible_roms.is_empty() { 0u64 } else { 1u64 }}")
+                    sunken_note(mut v, s, "rshow", 128.0, "Showing ${app.four_digits(tab.visible_roms.len())} / ${app.four_digits(tab.data.dat.games[tab.game].roms.len())}")
+                    sunken_note(mut v, s, "rtabs", 22.0, "${g.core.tabs.len()}")
+                })
+            })
+            // Right-edge vertical icon rail matching Romulus 0.049.
+            v.col("rail", ui.Box { style: s.chrome, w: .Fixed { pt: RAIL_W }, h: .Fixed { pt: rest_h }, align: .Center, gap: 4.0, pad: ui.Insets.xy(1.0, 4.0) }, |mut v| {
+                speed_btn(mut v, s, icons, "rc1", .CloseTab, "Close tab", BtnState { enabled: idle }, Event.App(.Run { command: .CloseTab }))
+                speed_btn(mut v, s, icons, "rc2", .CloseTabs, "Close all tabs", BtnState { enabled: idle }, Event.App(.Run { command: .CloseAllTabs }))
+                bevel_h(mut v, s, "rh1", 22.0)
+                speed_btn(mut v, s, icons, "rdir", .RailDirs, "Open ROM folder", BtnState {}, Event.App(.Run { command: .OpenRomFolder }))
+                speed_btn(mut v, s, icons, "rimg", .RailImages, "Images (offline)", BtnState { enabled: false }, Event.App(.Run { command: .Nothing }))
+                speed_btn(mut v, s, icons, "rflt", .RailFilter, "Toggle log window", BtnState { active: g.core.log_open }, Event.App(.Run { command: .ShowLog }))
+                speed_btn(mut v, s, icons, "rupd", .RailUpdater, "Updater (offline)", BtnState { enabled: false }, Event.App(.Run { command: .Nothing }))
+            })
+        })
+    })
+}
+
+priv fn draw_builder_view(mut v: ui.View<Event>, s: Styles, icons: WindowIcons, g: Gui, w: f32, h: f32) {
+    let idle: bool = !app.busy(g.core)
+    let filled: bool = !g.core.builder.dat.games.is_empty()
+    let grid_w: f32 = std.num.max(w - 8.0, 200.0)
+    let grid_h: f32 = std.num.max((h - TOOLBAR_H - 134.0 - COUNTER_BAR_H) * 0.5, 80.0)
+    v.col("builder", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 3.0, pad: ui.Insets.xy(4.0, 2.0) }, |mut v| {
+        v.row("tb", ui.Box { style: s.chrome, w: .Fixed { pt: grid_w }, h: .Fixed { pt: TOOLBAR_H }, align: .Center, gap: 4.0 }, |mut v| {
+            speed_btn(mut v, s, icons, "hash", .HashFolder, "Hash from folder", BtnState { enabled: idle }, Event.App(.Run { command: .HashFolder }))
+            speed_btn(mut v, s, icons, "md5", .CheckMd5, "Include MD5", BtnState { enabled: idle, active: g.core.builder.md5 }, Event.App(.Toggle { field: .BuildMd5 }))
+            speed_btn(mut v, s, icons, "sha1", .CheckSha1, "Include SHA-1", BtnState { enabled: idle, active: g.core.builder.sha1 }, Event.App(.Toggle { field: .BuildSha1 }))
+            bevel_v(mut v, s, "s1", 20.0)
+            speed_btn(mut v, s, icons, "save", .SaveDat, "Create XML DAT file", BtnState { enabled: idle && filled && !g.core.builder.name.is_empty() }, Event.App(.Run { command: .SaveDat }))
+            speed_btn(mut v, s, icons, "clr", .ClearBuilder, "Clear builder list", BtnState { enabled: idle && filled }, Event.App(.Run { command: .ClearBuilder }))
+        })
+        v.col("form", ui.Box { style: s.group_frame, w: .Fixed { pt: grid_w }, h: .Fixed { pt: 112.0 }, gap: 4.0, pad: ui.Insets.all(8.0) }, |mut v| {
+            v.row("r1", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }, |mut v| {
+                v.text("ln", "Name :", s.text)
+                win_input(mut v, s, "dn", .DatName, g.core.builder.name, 220.0, 21.0)
+                v.text("ld", "Description :", s.text)
+                win_input(mut v, s, "dd", .DatDescription, g.core.builder.description, 300.0, 21.0)
+            })
+            v.row("r2", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }, |mut v| {
+                v.text("lc", "Category :", s.text)
+                win_input(mut v, s, "dc", .DatCategory, g.core.builder.category, 160.0, 21.0)
+                v.text("lv", "Version :", s.text)
+                win_input(mut v, s, "dv", .DatVersion, g.core.builder.version, 120.0, 21.0)
+                v.text("la", "Author :", s.text)
+                win_input(mut v, s, "da", .DatAuthor, g.core.builder.author, 180.0, 21.0)
+            })
+            v.row("r3", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, gap: 16.0 }, |mut v| {
+                win_checkbox(mut v, s, "cmd5", "Include MD5", CheckState { checked: g.core.builder.md5, enabled: idle }, Event.App(.Toggle { field: .BuildMd5 }))
+                win_checkbox(mut v, s, "csha1", "Include SHA-1", CheckState { checked: g.core.builder.sha1, enabled: idle }, Event.App(.Toggle { field: .BuildSha1 }))
+                if g.core.hashing is .Some(job) {
+                    win_progress_bar(mut v, s, "hp", 260.0, 18.0, job.percent())
+                    win_button(mut v, s, icons, "stop", .Some(.BtnStop), "Stop", 80.0, 22.0, true, Event.App(.Run { command: .Stop }))
+                }
+            })
+        })
+        let sets_t: app.Table = app.Table {
+            id: .BuilderSets,
+            columns: [app.Column { title: "Description", width: 420 }, app.Column { title: "Files", width: 80, align: .Right }, app.Column { title: "Total size", width: 120, align: .Right }],
+            rows: g.core.builder.dat.games.len(),
+            cursor: if g.core.builder.dat.games.is_empty() { .None } else { .Some(g.core.builder.set_cursor) },
+        }
+        draw_table(mut v, s, icons, g, sets_t, grid_w, grid_h, TableOpts { resizable: false })
+        let rom_count: u64 = if g.core.builder.set_cursor < g.core.builder.dat.games.len() { g.core.builder.dat.games[g.core.builder.set_cursor].roms.len() } else { 0 }
+        let roms_t: app.Table = app.Table {
+            id: .BuilderRoms,
+            columns: [
+                app.Column { title: "Filename", width: 260 },
+                app.Column { title: "Size", width: 100, align: .Right },
+                app.Column { title: "CRC32", width: 90 },
+                app.Column { title: "MD5", width: 240 },
+                app.Column { title: "SHA-1", width: 280 },
+            ],
+            rows: rom_count,
+            cursor: if rom_count == 0 { .None } else { .Some(g.core.builder.rom_cursor) },
+        }
+        draw_table(mut v, s, icons, g, roms_t, grid_w, grid_h, TableOpts { resizable: false })
+        v.row("cnt", ui.Box { w: .Fixed { pt: grid_w }, h: .Fixed { pt: COUNTER_BAR_H }, align: .Center, justify: .End, gap: 6.0 }, |mut v| {
+            sunken_note(mut v, s, "bs", 100.0, "Sets ${app.group_digits(g.core.builder.dat.games.len())}")
+            sunken_note(mut v, s, "br", 120.0, "ROMs ${app.group_digits(g.core.builder.dat.rom_count())}")
+        })
+    })
+}
+
+priv fn draw_statistics_view(mut v: ui.View<Event>, s: Styles, icons: WindowIcons, g: Gui, w: f32, h: f32) {
+    let sets: u64 = 0
+    let have_sets: u64 = 0
+    let roms: u64 = 0
+    let have_roms: u64 = 0
+    for p in g.core.library.profiles {
+        sets += p.total_sets
+        have_sets += std.num.min(p.have_sets, p.total_sets)
+        roms += p.total_roms
+        have_roms += std.num.min(p.have_roms, p.total_roms)
+    }
+    let inner_w: f32 = std.num.max(w - 16.0, 200.0)
+    let grid_h: f32 = std.num.max(h - DIALOG_BANNER_H - 118.0, 120.0)
+    v.col("stats", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 6.0 }, |mut v| {
+        dialog_banner(mut v, s, icons, .TabStatistics, "Check your global completion status", w)
+        v.col("sum", ui.Box { w: .Fixed { pt: inner_w }, h: .Fixed { pt: 92.0 }, gap: 6.0, pad: ui.Insets.xy(10.0, 4.0) }, |mut v| {
+            v.text("l1", "Profiles: ${app.group_digits(g.core.library.profiles.len())}    Total sets: ${app.group_digits(sets)}    Missing sets: ${app.group_digits(sets - have_sets)}    Total ROMs: ${app.group_digits(roms)}    Missing ROMs: ${app.group_digits(roms - have_roms)}", s.text)
+            v.row("b1", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }, |mut v| {
+                v.row("n", ui.Box { w: .Fixed { pt: 70.0 }, h: .Fixed { pt: 18.0 }, align: .Center }, |mut v| { v.text("t", "By sets", s.text) })
+                win_progress_bar(mut v, s, "ps", std.num.max(inner_w - 120.0, 120.0), 18.0, app.percent_of(have_sets, sets))
+            })
+            v.row("b2", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }, |mut v| {
+                v.row("n", ui.Box { w: .Fixed { pt: 70.0 }, h: .Fixed { pt: 18.0 }, align: .Center }, |mut v| { v.text("t", "By ROMs", s.text) })
+                win_progress_bar(mut v, s, "pr", std.num.max(inner_w - 120.0, 120.0), 18.0, app.percent_of(have_roms, roms))
+            })
+        })
+        v.row("gt", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: grid_h }, pad: ui.Insets.xy(6.0, 0.0) }, |mut v| {
+            let st: app.Table = app.Table {
+                id: .Statistics,
+                columns: [
+                    app.Column { title: "Profile", width: 420 },
+                    app.Column { title: "Total sets", width: 100, align: .Right },
+                    app.Column { title: "Missing sets", width: 110, align: .Right },
+                    app.Column { title: "Total ROMs", width: 100, align: .Right },
+                    app.Column { title: "Missing ROMs", width: 120, align: .Right },
+                    app.Column { title: "Complete", width: 90, align: .Right },
+                ],
+                rows: g.core.library.profiles.len(),
+            }
+            draw_table(mut v, s, icons, g, st, std.num.max(w - 12.0, 200.0), grid_h, TableOpts { resizable: false })
+        })
+    })
+}
+
+priv fn draw_offline_tab(mut v: ui.View<Event>, s: Styles, icons: WindowIcons, icon: RomIcon, title: str, lines: Vec<str>, w: f32, h: f32) {
+    v.col("offline", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }, |mut v| {
+        dialog_banner(mut v, s, icons, icon, title, w)
+        v.col("body", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: std.num.max(h - DIALOG_BANNER_H, 60.0) }, gap: 6.0, pad: ui.Insets.all(18.0) }, |mut v| {
+            for i in 0..lines.len() {
+                v.row_ix(i, ui.Box { w: .Hug, h: .Hug }, |mut v| {
+                    v.text("l", lines[i], s.text)
+                })
+            }
+        })
+    })
+}
+
+priv fn draw_status_bar(mut v: ui.View<Event>, s: Styles, icons: WindowIcons, g: Gui, vw: f32) {
+    let db: str = "Current database : ${rom.join_path(g.core.data_dir, "library.json")}"
+    let focus_label: str = if g.core.stay_on_top { "Stay on top" } else { "Normal focus" }
+    v.row("status", ui.Box { style: s.chrome, w: .Fixed { pt: vw }, h: .Fixed { pt: STATUS_H }, align: .Center, gap: 4.0, pad: ui.Insets.xy(4.0, 1.0) }, |mut v| {
+        v.row("left", ui.Box { style: s.status_pane, w: .Fill, h: .Fixed { pt: 17.0 }, align: .Center, gap: 5.0, pad: ui.Insets.xy(5.0, 0.0) }, |mut v| {
+            draw_rom_icon(mut v, s, icons, "db", .StatusDb, 14.0, false)
+            v.text("t", db, s.text)
+        })
+        v.row("focus", ui.Box { style: s.status_pane, w: .Fixed { pt: 120.0 }, h: .Fixed { pt: 17.0 }, align: .Center, justify: .Center }, |mut v| {
+            v.text("t", focus_label, s.text)
+        })
+        v.on_click(Event.App(.Run { command: .ToggleStayOnTop }))
+        v.row("pin", ui.Box { style: s.status_pane, w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 17.0 }, align: .Center, justify: .Center }, |mut v| {
+            draw_rom_icon(mut v, s, icons, "p", .StatusPin, 14.0, false)
+        })
+        v.on_click(Event.App(.Run { command: .ToggleStayOnTop }))
+    })
+}
+
+priv fn draw_context_menu(mut v: ui.View<Event>, s: Styles, icons: WindowIcons, g: Gui, table: app.TableId, vw: f32, vh: f32) {
+    let scr: app.Screen = app.screen(g.core)
+    if scr.menu.is_empty() {
+        return
+    }
+    let mw: f32 = 220.0
+    let mh: f32 = scr.menu.len().to_f32() * 22.0 + 6.0
+    let x: f32 = std.num.max(std.num.min(g.menu_x, vw - mw - 4.0), 0.0)
+    let y: f32 = std.num.max(std.num.min(g.menu_y, vh - mh - 4.0), 0.0)
+    v.stack("ctx", ui.Box { style: s.clear_overlay, w: .Fill, h: .Fill }, |mut v| {
+        v.rect("bg", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(Event.ClosePopups)
+        v.col("pos", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+            v.spacer("t", .Fixed { pt: 1.0 }, .Fixed { pt: y })
+            v.row("r", ui.Box { w: .Fill, h: .Hug }, |mut v| {
+                v.spacer("l", .Fixed { pt: x }, .Fixed { pt: 1.0 })
+                v.col("list", ui.Box { style: s.popup, w: .Fixed { pt: mw }, h: .Hug }, |mut v| {
+                    for i in 0..scr.menu.len() {
+                        let b: app.Button = scr.menu[i]
+                        v.row_ix(i, ui.Box { style: s.popup_item, w: .Fixed { pt: mw - 6.0 }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 6.0, pad: ui.Insets.xy(6.0, 0.0) }, |mut v| {
+                            if app_icon_to_rom(b.icon) is .Some(ic) {
+                                draw_rom_icon(mut v, s, icons, "i", ic, 15.0, !b.enabled)
+                            } else {
+                                v.spacer("i", .Fixed { pt: 15.0 }, .Fixed { pt: 15.0 })
+                            }
+                            v.text("l", b.label, if b.enabled { s.text } else { s.off })
+                        })
+                        if b.enabled {
+                            v.on_click(Event.App(.Run { command: b.command }))
+                        }
+                    }
+                })
+            })
+        })
+    })
+    let _ = table
+}
+
+pub fn draw_main_window(g: Gui, mut v: ui.View<Event>) {
+    let vw: f32 = v.width()
+    let vh: f32 = v.height()
+    let s: Styles = styles(mut v)
+    let icons: WindowIcons = icons_for(g, .Main)
+    let sheet_h: f32 = std.num.max(vh - TABBAR_H - STATUS_H - 2.0, 120.0)
+    let sheet_w: f32 = std.num.max(vw - 4.0, 200.0)
+
+    v.stack("root", ui.Box { style: s.window, w: .Fill, h: .Fill }, |mut v| {
+        v.col("main", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+            let none: ui.Mods = ui.Mods {}
+            v.key(ui.KeyIn.Up, none, Event.Step { table: g.focus, delta: -1 })
+            v.key(ui.KeyIn.Down, none, Event.Step { table: g.focus, delta: 1 })
+            v.key(ui.KeyIn.PageUp, none, Event.Page { table: g.focus, direction: -1 })
+            v.key(ui.KeyIn.PageDown, none, Event.Page { table: g.focus, direction: 1 })
+            v.key(ui.KeyIn.Home, none, Event.Step { table: g.focus, delta: -1_000_000_000 })
+            v.key(ui.KeyIn.End, none, Event.Step { table: g.focus, delta: 1_000_000_000 })
+            v.key(ui.KeyIn.Enter, none, Event.Activate { id: .Main })
+            v.key(ui.KeyIn.Escape, none, Event.Dismiss { id: .Main })
+
+            draw_top_tabs(mut v, s, icons, g, vw)
+            v.row("sheet_wrap", ui.Box { w: .Fixed { pt: vw }, h: .Fixed { pt: sheet_h }, pad: ui.Insets.xy(2.0, 0.0) }, |mut v| {
+                v.col("sheet", ui.Box { style: s.sheet, w: .Fixed { pt: sheet_w }, h: .Fixed { pt: sheet_h } }, |mut v| {
+                    match g.core.view {
+                        .Profiles => { draw_profiles_view(mut v, s, icons, g, sheet_w - 2.0, sheet_h - 2.0) },
+                        .Scanner => { draw_scanner_view(mut v, s, icons, g, sheet_w - 2.0, sheet_h - 2.0) },
+                        .Builder => { draw_builder_view(mut v, s, icons, g, sheet_w - 2.0, sheet_h - 2.0) },
+                        .Statistics => { draw_statistics_view(mut v, s, icons, g, sheet_w - 2.0, sheet_h - 2.0) },
+                        .Navigator => {
+                            draw_offline_tab(mut v, s, icons, .TabNavigator, "Navigator (Offline)", ["Integrated web navigator is disabled in offline Rommue builds."], sheet_w - 2.0, sheet_h - 2.0)
+                        },
+                        .Updater => {
+                            draw_offline_tab(mut v, s, icons, .TabUpdater, "Updater (Offline)", ["Remote DAT server updater is disabled in offline Rommue builds.", "Use Profiles -> Import DAT or drag-and-drop .dat / .xml / .zip / .rar / .7z files."], sheet_w - 2.0, sheet_h - 2.0)
+                        },
+                        .Community => {
+                            draw_offline_tab(mut v, s, icons, .TabCommunity, "Community (Offline)", ["Peer-to-peer sharing is disabled in offline Rommue builds."], sheet_w - 2.0, sheet_h - 2.0)
+                        },
+                    }
+                })
+            })
+            draw_status_bar(mut v, s, icons, g, vw)
+        })
+        if g.find_dropdown_open {
+            popup_list(
+                mut v,
+                s,
+                icons,
+                "find_dd",
+                std.num.max(vw - 348.0, 20.0),
+                TABBAR_H + 28.0,
+                118.0,
+                app.find_scopes(),
+                [.None, .None, .None],
+                |idx| Event.PickFindScope { index: idx },
+            )
+        }
+        if g.core.menu_table is .Some(table) {
+            draw_context_menu(mut v, s, icons, g, table, vw, vh)
+        }
+    })
+}

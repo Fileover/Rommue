@@ -1,24 +1,34 @@
-/// Desktop adapter drawing the `app` model with Blood's `pkg/ui`. Replace this package to change
-/// the look or the toolkit: `core` and `app` do not know it exists.
+/// Desktop adapter drawing the `app` model as a 1:1 Romulus 0.049 UI with Blood's `pkg/ui`
+/// and multi-window `ui.app.Runner`. `core` and `app` remain toolkit-independent.
 Package {
     name: "rommue.gui"
     version: "0.1.0"
     entry: "gui.main"
     caps: [.Fs, .Process, .Env, .Clock, .Random, .Stdio]
     ffi: Ffi {
-        symbols: ["rommue_pick_path", "rommue_apply_window_icon"]
+        symbols: [
+            "rommue_pick_path",
+            "rommue_apply_window_icon",
+            "rommue_drop_attach",
+            "rommue_drop_enable",
+            "rommue_drop_poll",
+            "rommue_drop_detach",
+            "rommue_place_beside",
+            "rommue_icon_info",
+            "rommue_icon_copy",
+        ]
         windows: Link {
-            c_sources: ["native/dialogs_win.c"]
+            c_sources: ["native/dialogs_win.c", "native/romulus_icons.c"]
             c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
             libs: ["ole32", "uuid", "shell32", "user32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
         linux: Link {
-            c_sources: ["native/dialogs_stub.c"]
+            c_sources: ["native/dialogs_stub.c", "native/romulus_icons.c"]
             c_flags: ["-std=c11"]
         }
         macos: Link {
-            c_sources: ["native/dialogs_stub.c"]
+            c_sources: ["native/dialogs_stub.c", "native/romulus_icons.c"]
             c_flags: ["-std=c11"]
         }
     }
@@ -26,6 +36,8 @@ Package {
         Dep { name: "rommue.core", caps: [.Fs, .Process, .Env, .Clock, .Random] }
         Dep { name: "rommue.app", caps: [.Fs, .Process, .Env, .Clock, .Random] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "image", source: .Blood }
     ]
 }

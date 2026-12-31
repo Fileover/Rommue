@@ -1,44 +1,136 @@
-/// A grid that only declares the rows in view, with its own scrollbar.
+/// VirtualStringTree-style grid: dual icons, sorted-column tint, draggable column dividers.
 namespace gui
 
-priv fn header_title(table: app.Table, c: u64) -> str {
-    let title: str = table.columns[c].title.clone()
-    if table.sort_column is .Some(sorted) && sorted == c {
-        let arrow: str = if table.sort_descending { "▼" } else { "▲" }
-        return "$title $arrow"
+priv fn row_dual_icons(g: Gui, table_id: app.TableId, row_idx: u64, primary: app.Icon) -> (Option<RomIcon>, Option<RomIcon>) {
+    match table_id {
+        .Profiles => (app_icon_to_rom(primary), .Some(.DatGeneric)),
+        .Sets => {
+            let second: RomIcon = if app.set_is_clone(g.core, row_idx) { .SetClone } else { .SetParent }
+            (app_icon_to_rom(primary), .Some(second))
+        },
+        .Roms => (app_icon_to_rom(primary), .Some(.RomChip)),
+        .Log => {
+            let second: Option<RomIcon> = if app.log_entry(g.core, row_idx) is .Some(line) {
+                if line.action.contains("no longer needed") || line.action.contains("backup") {
+                    .Some(.LogUnneeded)
+                } else if line.action.contains("fixed") || line.action.contains("renamed") {
+                    .Some(.LogFix)
+                } else {
+                    .None
+                }
+            } else {
+                .None
+            }
+            let first: RomIcon = match primary {
+                .DotGreen => .LogGood,
+                .DotYellow => .LogWarn,
+                .DotRed => .LogError,
+                _ => .LogGood,
+            }
+            (.Some(first), second)
+        },
+        .BuilderSets => (.Some(.FolderYellow), .Some(.SetParent)),
+        .BuilderRoms => (.Some(.DotGreen), .Some(.RomChip)),
+        .Directories => {
+            let dirs: Vec<str> = app.dialog_directories(g.core)
+            let ic: RomIcon = if row_idx < dirs.len() && dirs[row_idx].contains(".zip") { .DirZip } else { .Dir7z }
+            (.Some(ic), .None)
+        },
+        .Statistics => (app_icon_to_rom(primary), .None),
     }
-    title
 }
 
-priv fn header_row(mut v: ui.View<Event>, s: Styles, table: app.Table, widths: Vec<f32>) {
-    let id: app.TableId = table.id
-    v.row("head", ui.Box { style: s.header, w: .Fill, h: .Fixed { pt: HEADER_H } }, |mut v| {
-        for c in 0..widths.len() {
-            let justify: ui.Justify = if table.columns[c].align == .Right { .End } else { .Start }
-            v.row_ix(c, ui.Box { style: s.header_cell, w: .Fixed { pt: widths[c] }, h: .Fixed { pt: HEADER_H }, align: .Center, justify, pad: ui.Insets.xy(5.0, 0.0) }, |mut v| {
-                v.row("clip", ui.Box { style: s.cell, w: .Hug, max_w: std.num.max(widths[c] - 6.0, 1.0), h: .Fixed { pt: HEADER_H - 2.0 }, align: .Center }, |mut v| {
-                    v.text("t", header_title(table, c), s.soft)
-                })
-            })
-            v.on_click(Event.App(app.Msg.Sort { table: id, column: c }))
+priv fn draw_sort_arrow(mut v: ui.View<Event>, desc: bool) {
+    v.canvas("arr", ui.Size { w: 9.0, h: 6.0 }, |mut c, _t| {
+        let st: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.1, ink: hue(0x505050) }
+        if desc {
+            c.line(ui.canvas.Pt.new(1.5, 1.5), ui.canvas.Pt.new(4.5, 4.5), st)
+            c.line(ui.canvas.Pt.new(4.5, 4.5), ui.canvas.Pt.new(7.5, 1.5), st)
+        } else {
+            c.line(ui.canvas.Pt.new(1.5, 4.5), ui.canvas.Pt.new(4.5, 1.5), st)
+            c.line(ui.canvas.Pt.new(4.5, 1.5), ui.canvas.Pt.new(7.5, 4.5), st)
         }
     })
 }
 
-priv fn data_row(mut v: ui.View<Event>, s: Styles, g: Gui, table: app.Table, widths: Vec<f32>, k: u64, index: u64) {
+priv fn header_row(mut v: ui.View<Event>, s: Styles, table: app.Table, widths: Vec<f32>, grid_lines: bool, resizable: bool) {
+    let id: app.TableId = table.id
+    let hstyle: ui.StyleId = if grid_lines { s.header_cell_grid } else { s.header_cell }
+    v.row("head", ui.Box { style: s.header_bar, w: .Fill, h: .Fixed { pt: HEADER_H } }, |mut v| {
+        for c in 0..widths.len() {
+            let col_w: f32 = widths[c]
+            let handle_w: f32 = if resizable { 5.0 } else { 0.0 }
+            let btn_w: f32 = std.num.max(col_w - handle_w - 1.0, 10.0)
+            let is_sorted: bool = table.sort_column == .Some(c)
+            let justify: ui.Justify = if table.columns[c].align == .Right { .End } else { .Start }
+            let hpad: ui.Insets = if table.columns[c].align == .Right { ui.Insets { left: 4.0, right: 8.0 } } else { ui.Insets { left: 6.0, right: 4.0 } }
+            let show_sep: bool = c + 1 < widths.len()
+            v.row_ix(c, ui.Box { w: .Fixed { pt: col_w }, h: .Fixed { pt: HEADER_H }, align: .Center }, |mut v| {
+                v.row("lbl", ui.Box { style: hstyle, w: .Fixed { pt: btn_w }, h: .Fixed { pt: HEADER_H }, align: .Center, justify, gap: 4.0, pad: hpad }, |mut v| {
+                    v.text("t", table.columns[c].title, s.text)
+                    if is_sorted {
+                        draw_sort_arrow(mut v, table.sort_descending)
+                    }
+                })
+                v.on_click(Event.App(.Sort { table: id, column: c }))
+                if resizable {
+                    v.row("resize", ui.Box { w: .Fixed { pt: handle_w }, h: .Fixed { pt: HEADER_H }, align: .Center, justify: .Center }, |mut v| {
+                        if show_sep {
+                            v.rect("ln", ui.Box { style: s.sep_dark, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: HEADER_H - 6.0 } })
+                        } else {
+                            v.spacer("ln", .Fixed { pt: 1.0 }, .Fixed { pt: HEADER_H - 6.0 })
+                        }
+                    })
+                    v.on_drag(|e| .Some(Event.ColDrag { table: id, col: c, kind: e.kind, x: e.x }))
+                } else if show_sep {
+                    v.rect("ln", ui.Box { style: s.sep_dark, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: HEADER_H - 6.0 } })
+                }
+            })
+        }
+    })
+}
+
+priv fn draw_data_row(
+    mut v: ui.View<Event>,
+    s: Styles,
+    icons: WindowIcons,
+    g: Gui,
+    table: app.Table,
+    widths: Vec<f32>,
+    k: u64,
+    index: u64,
+    total_w: f32,
+) {
     let row: app.Row = app.row(g.core, table.id, index)
-    let current: bool = if table.cursor is .Some(c) { c == index } else { false }
-    let style: ui.StyleId = if row.selected && current { s.row_focused } else if row.selected { s.row_selected } else { s.row }
-    let total: f32 = 0.0
-    for w in widths {
-        total += w
+    let color_sort: bool = g.core.library.settings.color_sorted_column
+    let grid_lines: bool = g.core.library.settings.grid_lines
+    let sort_col: Option<u64> = if color_sort { table.sort_column } else { .None }
+    let base_row_style: ui.StyleId = if row.selected {
+        s.row_sel
+    } else if grid_lines {
+        s.row_grid
+    } else {
+        s.row
     }
-    v.row_ix(k, ui.Box { style, w: .Fixed { pt: total }, h: .Fixed { pt: ROW_H }, align: .Center }, |mut v| {
+    let cell_style: ui.StyleId = if grid_lines && !row.selected { s.cell_grid } else { s.cell }
+    let (ic1, ic2) = row_dual_icons(g, table.id, index, row.icon)
+    v.row_ix(k, ui.Box { style: base_row_style, w: .Fixed { pt: total_w }, h: .Fixed { pt: ROW_H }, align: .Center }, |mut v| {
         for c in 0..widths.len() {
             let justify: ui.Justify = if table.columns[c].align == .Right { .End } else { .Start }
-            v.row_ix(c, ui.Box { style: s.cell, w: .Fixed { pt: widths[c] }, h: .Fixed { pt: ROW_H }, align: .Center, justify, gap: 4.0 }, |mut v| {
-                if c == 0 && row.icon != .None {
-                    paint_icon(mut v, "i", row.icon, 14.0, false)
+            let col_bg: ui.StyleId = if !row.selected && sort_col == .Some(c) {
+                if grid_lines { s.row_sort_grid } else { s.row_sort }
+            } else {
+                cell_style
+            }
+            let cpad: ui.Insets = if table.columns[c].align == .Right { ui.Insets { left: 4.0, right: 8.0 } } else { ui.Insets { left: 6.0, right: 4.0 } }
+            v.row_ix(c, ui.Box { style: col_bg, w: .Fixed { pt: widths[c] }, h: .Fixed { pt: ROW_H }, align: .Center, justify, gap: 3.0, pad: cpad }, |mut v| {
+                if c == 0 {
+                    if ic1 is .Some(a) {
+                        draw_rom_icon(mut v, s, icons, "i1", a, 15.0, false)
+                    }
+                    if ic2 is .Some(b) {
+                        draw_rom_icon(mut v, s, icons, "i2", b, 15.0, false)
+                    }
                 }
                 if c < row.cells.len() {
                     v.text("t", row.cells[c], s.text)
@@ -58,47 +150,93 @@ priv fn data_row(mut v: ui.View<Event>, s: Styles, g: Gui, table: app.Table, wid
             x: e.rect.x + e.x,
             y: e.rect.y + e.y,
         }),
-        // A row covers the grid body, and an unhandled wheel does not travel to it.
         .Wheel { dy, .. } => .Send(Event.Wheel { table: id, dy }),
         _ => .Pass,
     })
 }
 
-priv fn scrollbar(mut v: ui.View<Event>, s: Styles, id: app.TableId, rows: u64, visible: u64, first: u64, height: f32) {
-    v.col("bar", ui.Box { style: s.track, w: .Fixed { pt: SCROLLBAR_W }, h: .Fixed { pt: height }, align: .Center }, |mut v| {
+priv fn draw_scrollbar(mut v: ui.View<Event>, s: Styles, id: app.TableId, rows: u64, visible: u64, first: u64, height: f32) {
+    v.col("bar", ui.Box { style: s.scroll_track, w: .Fixed { pt: SCROLLBAR_W }, h: .Fixed { pt: height }, align: .Center }, |mut v| {
         if rows > visible {
             let thumb: f32 = std.num.max(height * visible.to_f32() / rows.to_f32(), 24.0)
             let top: f32 = (height - thumb) * first.to_f32() / (rows - visible).to_f32()
             v.spacer("top", .Fixed { pt: SCROLLBAR_W }, .Fixed { pt: top })
-            v.rect("thumb", ui.Box { style: s.thumb, w: .Fixed { pt: SCROLLBAR_W - 3.0 }, h: .Fixed { pt: thumb } })
+            v.rect("thumb", ui.Box { style: s.scroll_thumb, w: .Fixed { pt: SCROLLBAR_W - 2.0 }, h: .Fixed { pt: thumb } })
         }
     })
     if rows > visible {
-        v.on_drag(|e| .Some(Event.Drag { table: id, ratio: (e.y - e.rect.y) / std.num.max(e.rect.h, 1.0) }))
+        v.on_drag(|e| .Some(Event.DragScroll { table: id, ratio: (e.y - e.rect.y) / std.num.max(e.rect.h, 1.0) }))
     }
 }
 
-pub fn draw_table(mut v: ui.View<Event>, s: Styles, g: Gui, table: app.Table, width: f32, height: f32) {
+@derive(Copy)
+pub struct TableOpts {
+    pub show_header: bool = true,
+    pub resizable: bool = true,
+}
+
+pub fn draw_table(
+    mut v: ui.View<Event>,
+    s: Styles,
+    icons: WindowIcons,
+    g: Gui,
+    table: app.Table,
+    width: f32,
+    height: f32,
+    opts: TableOpts,
+) {
+    let show_header: bool = opts.show_header
+    let resizable: bool = opts.resizable
     let id: app.TableId = table.id
-    let visible: u64 = rows_in(height)
+    let hdr_h: f32 = if show_header { HEADER_H } else { 0.0 }
+    let inner: f32 = std.num.max(width - 2.0, 20.0)
+    let body_w: f32 = std.num.max(inner - SCROLLBAR_W, 10.0)
+    let body_h: f32 = std.num.max(height - 2.0 - hdr_h, ROW_H)
+    let visible: u64 = if body_h < ROW_H { 1 } else { (body_h / ROW_H).to_u64() }
     let last: u64 = if table.rows > visible { table.rows - visible } else { 0 }
     let first: u64 = std.num.min(g.first[table_index(id)], last)
-    let inner: f32 = width - 2.0
-    let widths: Vec<f32> = column_widths(table.columns, inner - SCROLLBAR_W)
-    let body_h: f32 = std.num.max(height - 2.0 - HEADER_H, ROW_H)
-    v.col_ix(table_index(id), ui.Box { style: s.table, w: .Fixed { pt: width }, h: .Fixed { pt: height }, pad: ui.Insets.all(1.0) }, |mut v| {
-        header_row(mut v, s, table, widths)
+    let widths: Vec<f32> = table_col_widths(g, id, table.columns, body_w)
+    let total_w: f32 = 0.0
+    for w in widths {
+        total_w += w
+    }
+    let frame_w: f32 = std.num.max(total_w, body_w)
+    v.col_ix(table_index(id), ui.Box { style: s.list_frame, w: .Fixed { pt: width }, h: .Fixed { pt: height }, pad: ui.Insets.all(1.0) }, |mut v| {
+        if show_header {
+            v.row("hdr", ui.Box { w: .Fixed { pt: inner }, h: .Fixed { pt: HEADER_H } }, |mut v| {
+                header_row(mut v, s, table, widths, g.core.library.settings.grid_lines, resizable)
+            })
+            v.rect("hline", ui.Box { style: s.sep_dark, w: .Fixed { pt: inner }, h: .Fixed { pt: 1.0 } })
+        }
         v.row("body", ui.Box { w: .Fixed { pt: inner }, h: .Fixed { pt: body_h } }, |mut v| {
-            v.col("rows", ui.Box { style: s.cell, w: .Fixed { pt: inner - SCROLLBAR_W }, h: .Fixed { pt: body_h }, pad: ui.Insets.zero() }, |mut v| {
+            v.col("rows", ui.Box { style: s.paper, w: .Fixed { pt: body_w }, h: .Fixed { pt: body_h } }, |mut v| {
                 for k in 0..visible {
                     let index: u64 = first + k
                     if index >= table.rows {
                         break
                     }
-                    data_row(mut v, s, g, table, widths, k, index)
+                    draw_data_row(mut v, s, icons, g, table, widths, k, index, frame_w)
+                }
+                let drawn: u64 = if table.rows > first { std.num.min(visible, table.rows - first) } else { 0 }
+                let rem_h: f32 = body_h - drawn.to_f32() * ROW_H
+                if rem_h > 0.5 && g.core.library.settings.color_sorted_column {
+                    if table.sort_column is .Some(sc) {
+                        if sc < widths.len() {
+                            let left_x: f32 = 0.0
+                            for c in 0..sc {
+                                left_x += widths[c]
+                            }
+                            v.row("sort_fill", ui.Box { w: .Fixed { pt: frame_w }, h: .Fixed { pt: rem_h } }, |mut v| {
+                                if left_x > 0.5 {
+                                    v.spacer("l", .Fixed { pt: left_x }, .Fixed { pt: rem_h })
+                                }
+                                v.rect("c", ui.Box { style: s.row_sort, w: .Fixed { pt: widths[sc] }, h: .Fixed { pt: rem_h } })
+                            })
+                        }
+                    }
                 }
             })
-            scrollbar(mut v, s, id, table.rows, visible, first, body_h)
+            draw_scrollbar(mut v, s, id, table.rows, visible, first, body_h)
         })
         v.on_input(|move e| match e.kind {
             .Wheel { dy, .. } => .Send(Event.Wheel { table: id, dy }),

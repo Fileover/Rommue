@@ -12,6 +12,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  BLOOD_VERSION: "0.0.28"
+
 jobs:
   build:
     name: Build & test (${{ matrix.target }})
@@ -84,10 +87,10 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File .github\scripts\embed-icon.ps1 -Exe dist\rommue.exe -Icon assets\icon-01-512.ico || exit /b 1
           blood build romcli.main -o dist\rommue-cli.exe || exit /b 1
 
-      - name: CLI smoke test
+      - name: CLI smoke test and headless GUI screenshots
         shell: python
         run: |
-          import os, pathlib, shutil, subprocess, tempfile, zlib
+          import json, os, pathlib, shutil, subprocess, tempfile, zipfile, zlib
 
           exe = "dist/rommue-cli.exe" if os.name == "nt" else "dist/rommue-cli"
           gui = "dist/rommue.exe" if os.name == "nt" else "dist/rommue"
@@ -112,21 +115,57 @@ jobs:
                   u32.DestroyIcon(hi)
               print(f"Verified embedded Windows icon in {gui}")
 
-          data_bytes = b"alpha smoke data"
-          crc = f"{zlib.crc32(data_bytes) & 0xFFFFFFFF:08x}"
-          dat_xml = (
-              '<datafile><header><name>Smoke</name><description>Smoke Test</description>'
-              '<version>1.0</version></header>'
-              f'<game name="alpha"><description>Alpha Game</description>'
-              f'<rom name="a.bin" size="{len(data_bytes)}" crc="{crc}"/></game></datafile>'
+          shots = pathlib.Path("shots")
+          shots.mkdir(exist_ok=True)
+
+          data_a = b"alpha smoke data"
+          crc_a = f"{zlib.crc32(data_a) & 0xFFFFFFFF:08x}"
+          data_b = b"beta smoke data"
+          crc_b = f"{zlib.crc32(data_b) & 0xFFFFFFFF:08x}"
+          data_c = b"gamma smoke data"
+          crc_c = f"{zlib.crc32(data_c) & 0xFFFFFFFF:08x}"
+          neo_xml = (
+              '<datafile><header><name>Neogecomp</name><description>Neogecomp - ROM sets for tmcleroy/neogecomp</description>'
+              '<version>7976cea (2026-12-14)</version></header>'
+              f'<game name="aof3"><description>Art of Fighting 3 - The Path of the Warrior</description>'
+              f'<rom name="096-c1.c1" size="{len(data_a)}" crc="{crc_a}"/>'
+              f'<rom name="096-c2.c2" size="{len(data_b)}" crc="{crc_b}"/></game>'
+              f'<game name="breakrev"><description>Breakers Revenge</description>'
+              f'<rom name="b.bin" size="{len(data_b)}" crc="{crc_b}"/></game>'
+              f'<game name="garou" cloneof="aof3"><description>Garou - Mark of the Wolves (NGM-2530)</description>'
+              f'<rom name="g.bin" size="{len(data_c)}" crc="{crc_c}"/></game></datafile>'
+          )
+          cps_xml = (
+              '<datafile><header><name>CPS-2 Recomp</name><description>CPS-2 Recomp - ROM sets for cps2recomp</description>'
+              '<version>aa09233 (2026-12-12)</version></header>'
+              f'<game name="sfa3"><description>Street Fighter Alpha 3</description>'
+              f'<rom name="sfa3.bin" size="{len(data_a)}" crc="{crc_a}"/></game></datafile>'
+          )
+          psm_xml = (
+              '<datafile><header><name>Sony - PlayStation Mobile (PSN)</name><description>Sony - PlayStation Mobile (PSN)</description>'
+              '<version>20200524-163740</version></header>'
+              f'<game name="psm1"><description>Sample PSM App</description>'
+              f'<rom name="psm1.bin" size="{len(data_c)}" crc="{crc_c}"/></game></datafile>'
           )
           with tempfile.TemporaryDirectory() as tmp:
               root = pathlib.Path(tmp)
-              dat = root / "smoke.dat"
-              dat.write_text(dat_xml, encoding="utf-8")
-              roms = root / "roms"
-              roms.mkdir()
-              (roms / "wrong.bin").write_bytes(data_bytes)
+              dat_neo = root / "neogecomp.dat"
+              dat_cps = root / "cps2.dat"
+              dat_psm = root / "psm.dat"
+              dat_neo.write_text(neo_xml, encoding="utf-8")
+              dat_cps.write_text(cps_xml, encoding="utf-8")
+              dat_psm.write_text(psm_xml, encoding="utf-8")
+              bundle = root / "bundle.zip"
+              with zipfile.ZipFile(bundle, "w") as zf:
+                  zf.write(dat_neo, arcname="neogecomp.dat")
+
+              roms_neo = root / "roms_neo"
+              roms_neo.mkdir()
+              (roms_neo / "wrong_c1.bin").write_bytes(data_a)
+              (roms_neo / "unneeded_extra.bin").write_bytes(b"unused stray bytes")
+              roms_cps = root / "roms_cps"
+              roms_cps.mkdir()
+              (roms_cps / "sfa3.bin").write_bytes(data_a)
               store = root / "data"
 
               portable_dir = root / "portable"
@@ -134,7 +173,7 @@ jobs:
               portable_cli = portable_dir / pathlib.Path(exe).name
               shutil.copy2(exe, portable_cli)
               pres = subprocess.run(
-                  [str(portable_cli), "import", str(dat)],
+                  [str(portable_cli), "import", str(dat_neo)],
                   cwd=str(root),
                   text=True,
                   capture_output=True,
@@ -150,21 +189,49 @@ jobs:
                       text=True,
                       capture_output=True,
                   )
-                  print(f"$ {exe} {' '.join(args)} -> {res.returncode}")
-                  if res.stdout:
-                      print(res.stdout.rstrip())
-                  if res.stderr:
-                      print(res.stderr.rstrip())
-                  assert res.returncode == 0, f"CLI failed: {args}"
+                  assert res.returncode == 0, f"CLI failed: {args}\n{res.stderr}"
                   return res.stdout
 
-              run_cli("import", str(dat))
+              run_cli("import", str(dat_neo))
+              run_cli("import", str(dat_cps))
+              run_cli("import", str(dat_psm))
               listing = run_cli("list")
-              assert "Smoke Test" in listing, f"Unexpected list output: {listing}"
-              run_cli("scan", "Smoke", str(roms))
-              run_cli("fix", "Smoke", str(roms))
-              fixed_listing = run_cli("list")
-              assert "1/1" in fixed_listing, f"Expected 1/1 after fix: {fixed_listing}"
+              assert "Neogecomp" in listing, f"Unexpected list output: {listing}"
+              run_cli("scan", "Neogecomp", str(roms_neo))
+              run_cli("scan", "CPS-2 Recomp", str(roms_cps))
+              run_cli("fix", "CPS-2 Recomp", str(roms_cps))
+              assert "1 / 1" in run_cli("list")
+
+              # Seed nested folders matching the Romulus 0.049 reference screenshot layout.
+              lib_path = store / "library.json"
+              lib = json.loads(lib_path.read_text(encoding="utf-8"))
+              lib["folders"] = [
+                  {"id": 100, "parent": 0, "name": "Test 02"},
+                  {"id": 101, "parent": 0, "name": "Teste 01"},
+                  {"id": 102, "parent": 101, "name": "Test 01-Sub"},
+              ]
+              for prof in lib["profiles"]:
+                  if "Neogecomp" in prof["name"]:
+                      prof["folder"] = 100
+                  elif "PlayStation" in prof["name"]:
+                      prof["folder"] = 101
+              lib_path.write_text(json.dumps(lib), encoding="utf-8")
+
+              def snap(name, *extra):
+                  out_png = shots / f"{name}.png"
+                  cmd = [gui, "--data", str(store), "--snap", str(out_png), *extra]
+                  if os.name != "nt":
+                      cmd = ["xvfb-run", "-a", *cmd]
+                  res = subprocess.run(cmd, text=True, capture_output=True)
+                  assert res.returncode == 0, f"Snapshot {name} failed: {res.stderr}"
+                  assert out_png.is_file() and out_png.stat().st_size > 1000, f"Missing/tiny {out_png}"
+                  print(f"Captured {out_png} ({out_png.stat().st_size} bytes)")
+
+              snap("profiles", "--window", "main", "--view", "profiles")
+              snap("scanner", "--window", "main", "--view", "scanner", "--profile", "Neogecomp")
+              snap("scan", "--window", "scan", "--profile", "Neogecomp")
+              snap("log", "--window", "log", "--profile", "Neogecomp")
+              snap("settings", "--window", "settings")
 
       - name: Upload portable binaries
         uses: actions/upload-artifact@v4
@@ -173,4 +240,11 @@ jobs:
           path: |
             dist/rommue${{ matrix.exe }}
             dist/rommue-cli${{ matrix.exe }}
+          if-no-files-found: error
+
+      - name: Upload GUI screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: rommue-screenshots-${{ matrix.target }}
+          path: shots/*.png
           if-no-files-found: error

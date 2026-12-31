@@ -12,6 +12,7 @@ pub enum Icon {
     Navigator
     Updater
     Statistics
+    Community
     Settings
     Help
     Open

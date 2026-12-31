@@ -1,210 +1,309 @@
-/// Icons drawn with triangles and strokes on a 16x16 grid, so no image files are needed.
+/// Authentic Romulus 0.049 icon atlas loaded per window from `native/romulus_icons.c`.
 namespace gui
 
-@derive(Copy)
-priv struct Pen {
-    k: f32,
-    faded: bool,
+pub const ICON_COUNT: u64 = 102
+
+@derive(Copy, Eq)
+pub enum RomIcon {
+    TabProfiles
+    TabScanner
+    TabBuilder
+    TabNavigator
+    TabUpdater
+    TabStatistics
+    TabCommunity
+    TabSettings
+    TabHelp
+    ImportDat
+    ImportMame
+    OpenDb
+    NewDb
+    Report
+    NewFolder
+    LoadProfiles
+    Properties
+    Delete
+    BatchScan
+    FindNext
+    FindPrev
+    TreeAll
+    TreeDefault
+    TreeFolderClosed
+    TreeFolderOpen
+    FaceGreen
+    FaceYellow
+    FaceRed
+    FaceGray
+    DatGeneric
+    Scan
+    ScanAll
+    Rebuild
+    RebuildAll
+    FixDat
+    BatchFixDat
+    Emulators
+    SendToBuilder
+    CloseTab
+    CloseTabs
+    RailDirs
+    RailImages
+    RailFilter
+    RailUpdater
+    FolderGreen
+    FolderYellow
+    FolderRed
+    FolderGray
+    SetParent
+    SetClone
+    DotGreen
+    DotYellow
+    DotRed
+    DotGray
+    RomChip
+    HashFolder
+    CheckMd5
+    CheckSha1
+    SaveDat
+    ClearBuilder
+    HeaderScan
+    HeaderRebuild
+    SecProfile
+    SecDirs
+    SecOptions
+    SecProgress
+    BtnLog
+    OptHourglass
+    OptDecide
+    Dir7z
+    DirZip
+    DirAdd
+    DirRemove
+    DirFormat
+    Browse
+    BtnStart
+    BtnStop
+    BtnFix
+    LogGood
+    LogWarn
+    LogError
+    LogFix
+    LogUnneeded
+    LogAutoscroll
+    LogAutoresize
+    LogClear
+    LogSave
+    HeaderSettings
+    CatGeneral
+    CatDirectories
+    CatUpdater
+    CatCommunity
+    CatMisc
+    CatAdvanced
+    CatInformation
+    CatDonate
+    FlagEn
+    BtnOk
+    BtnApply
+    BtnClose
+    StatusDb
+    StatusPin
 }
 
-priv fn shade(p: Pen, color: u32) -> ui.Color {
-    if p.faded { ui.Color.from_rgb(0xB4B4B4, 1.0) } else { ui.Color.from_rgb(color, 1.0) }
-}
-
-priv fn at(p: Pen, x: f32, y: f32) -> ui.canvas.Pt {
-    ui.canvas.Pt.new(x * p.k, y * p.k)
-}
-
-priv fn tri(mut c: ui.canvas.Ctx, p: Pen, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, color: u32) {
-    c.tri_solid(at(p, ax, ay), at(p, bx, by), at(p, cx, cy), shade(p, color), 0u32)
-}
-
-priv fn block(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32, w: f32, h: f32, color: u32) {
-    tri(mut c, p, x, y, x + w, y, x + w, y + h, color)
-    tri(mut c, p, x, y, x + w, y + h, x, y + h, color)
-}
-
-priv fn stroke(mut c: ui.canvas.Ctx, p: Pen, ax: f32, ay: f32, bx: f32, by: f32, width: f32, color: u32) {
-    c.line(at(p, ax, ay), at(p, bx, by), ui.canvas.StrokeStyle { width: width * p.k, ink: shade(p, color) })
-}
-
-priv fn circle(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32, radius: f32, width: f32, color: u32) {
-    c.arc(at(p, x, y), radius * p.k, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: width * p.k, ink: shade(p, color) })
-}
-
-/// A filled disc: one very thick ring.
-priv fn disc(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32, radius: f32, color: u32) {
-    circle(mut c, p, x, y, radius * 0.5, radius, color)
-}
-
-priv fn sheet(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32, w: f32, h: f32) {
-    block(mut c, p, x, y, w, h, 0x6B7A8F)
-    block(mut c, p, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 0xFFFFFF)
-    stroke(mut c, p, x + 2.5, y + 3.5, x + w - 2.5, y + 3.5, 1.0, 0x3A78C2)
-    stroke(mut c, p, x + 2.5, y + 6.0, x + w - 2.5, y + 6.0, 1.0, 0x3A78C2)
-    stroke(mut c, p, x + 2.5, y + 8.5, x + w - 3.5, y + 8.5, 1.0, 0x3A78C2)
-}
-
-priv fn folder(mut c: ui.canvas.Ctx, p: Pen, body: u32, edge: u32) {
-    block(mut c, p, 1.0, 3.0, 5.5, 2.5, edge)
-    block(mut c, p, 1.0, 4.5, 14.0, 9.5, edge)
-    block(mut c, p, 2.0, 6.0, 12.0, 7.0, body)
-}
-
-priv fn face(mut c: ui.canvas.Ctx, p: Pen, color: u32) {
-    disc(mut c, p, 8.0, 8.0, 7.0, color)
-    disc(mut c, p, 5.6, 6.2, 1.2, 0x222222)
-    disc(mut c, p, 10.4, 6.2, 1.2, 0x222222)
-    stroke(mut c, p, 5.0, 10.0, 6.8, 11.4, 1.2, 0x222222)
-    stroke(mut c, p, 6.8, 11.4, 9.2, 11.4, 1.2, 0x222222)
-    stroke(mut c, p, 9.2, 11.4, 11.0, 10.0, 1.2, 0x222222)
-}
-
-priv fn lens(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32) {
-    disc(mut c, p, x, y, 4.2, 0xBFE0FF)
-    circle(mut c, p, x, y, 4.2, 1.6, 0x2F5D8A)
-    stroke(mut c, p, x + 3.0, y + 3.0, x + 7.0, y + 7.0, 2.4, 0x8A5A2B)
-}
-
-priv fn draw_icon(mut c: ui.canvas.Ctx, p: Pen, icon: app.Icon) {
+pub fn rom_icon_index(icon: RomIcon) -> u64 {
     match icon {
-        .None => {},
-        .Profiles => {
-            sheet(mut c, p, 5.0, 1.0, 9.0, 11.0)
-            sheet(mut c, p, 2.0, 4.0, 9.0, 11.0)
-        },
-        .Scanner => { lens(mut c, p, 6.5, 6.5) },
-        .Builder => {
-            stroke(mut c, p, 3.0, 13.0, 10.0, 6.0, 2.6, 0x8A5A2B)
-            stroke(mut c, p, 7.0, 3.0, 13.0, 9.0, 4.0, 0x6B7A8F)
-        },
-        .Navigator => {
-            disc(mut c, p, 8.0, 8.0, 7.0, 0xDCEBFA)
-            circle(mut c, p, 8.0, 8.0, 7.0, 1.2, 0x2F5D8A)
-            tri(mut c, p, 11.5, 4.5, 9.2, 9.2, 6.8, 6.8, 0xD13438)
-            tri(mut c, p, 4.5, 11.5, 6.8, 6.8, 9.2, 9.2, 0x3A3A3A)
-        },
-        .Updater => {
-            circle(mut c, p, 8.0, 8.0, 6.5, 1.4, 0x2E8B57)
-            stroke(mut c, p, 1.5, 8.0, 14.5, 8.0, 1.0, 0x2E8B57)
-            stroke(mut c, p, 8.0, 1.5, 5.0, 8.0, 1.0, 0x2E8B57)
-            stroke(mut c, p, 5.0, 8.0, 8.0, 14.5, 1.0, 0x2E8B57)
-            stroke(mut c, p, 8.0, 1.5, 11.0, 8.0, 1.0, 0x2E8B57)
-            stroke(mut c, p, 11.0, 8.0, 8.0, 14.5, 1.0, 0x2E8B57)
-        },
-        .Statistics => {
-            block(mut c, p, 2.0, 8.0, 3.0, 6.0, 0x3A78C2)
-            block(mut c, p, 6.5, 2.0, 3.0, 12.0, 0x2E9E4F)
-            block(mut c, p, 11.0, 5.0, 3.0, 9.0, 0xD9822B)
-            stroke(mut c, p, 1.0, 14.5, 15.0, 14.5, 1.2, 0x3A3A3A)
-        },
-        .Settings => {
-            circle(mut c, p, 8.0, 8.0, 4.2, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 8.0, 1.0, 8.0, 3.5, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 8.0, 12.5, 8.0, 15.0, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 1.0, 8.0, 3.5, 8.0, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 12.5, 8.0, 15.0, 8.0, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 3.0, 3.0, 4.8, 4.8, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 11.2, 11.2, 13.0, 13.0, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 13.0, 3.0, 11.2, 4.8, 2.6, 0x5F6B7A)
-            stroke(mut c, p, 4.8, 11.2, 3.0, 13.0, 2.6, 0x5F6B7A)
-        },
-        .Help => {
-            disc(mut c, p, 8.0, 8.0, 7.0, 0x2F6FB5)
-            stroke(mut c, p, 5.8, 6.0, 6.8, 4.4, 1.6, 0xFFFFFF)
-            stroke(mut c, p, 6.8, 4.4, 9.2, 4.4, 1.6, 0xFFFFFF)
-            stroke(mut c, p, 9.2, 4.4, 10.2, 6.0, 1.6, 0xFFFFFF)
-            stroke(mut c, p, 10.2, 6.0, 8.0, 8.4, 1.6, 0xFFFFFF)
-            stroke(mut c, p, 8.0, 8.4, 8.0, 9.4, 1.6, 0xFFFFFF)
-            disc(mut c, p, 8.0, 11.8, 1.1, 0xFFFFFF)
-        },
-        .Open => {
-            folder(mut c, p, 0xFFD666, 0xB8860B)
-            tri(mut c, p, 1.0, 14.0, 4.0, 8.0, 15.0, 8.0, 0xFFE69B)
-        },
-        .Import => {
-            sheet(mut c, p, 6.0, 1.0, 9.0, 12.0)
-            stroke(mut c, p, 1.0, 10.0, 8.0, 10.0, 2.4, 0x2E9E4F)
-            tri(mut c, p, 7.0, 6.5, 11.5, 10.0, 7.0, 13.5, 0x2E9E4F)
-        },
-        .NewFolder => {
-            folder(mut c, p, 0xFFD666, 0xB8860B)
-            stroke(mut c, p, 12.0, 8.0, 12.0, 15.0, 2.4, 0x2E9E4F)
-            stroke(mut c, p, 8.5, 11.5, 15.5, 11.5, 2.4, 0x2E9E4F)
-        },
-        .Properties => { sheet(mut c, p, 2.0, 1.0, 12.0, 14.0) },
-        .Remove => {
-            stroke(mut c, p, 4.0, 4.0, 12.0, 12.0, 2.6, 0xD13438)
-            stroke(mut c, p, 12.0, 4.0, 4.0, 12.0, 2.6, 0xD13438)
-        },
-        .Add => {
-            stroke(mut c, p, 8.0, 3.0, 8.0, 13.0, 2.6, 0x2E9E4F)
-            stroke(mut c, p, 3.0, 8.0, 13.0, 8.0, 2.6, 0x2E9E4F)
-        },
-        .Scan => { lens(mut c, p, 6.5, 6.5) },
-        .ScanAll => {
-            circle(mut c, p, 10.0, 5.0, 3.6, 1.4, 0x6B7A8F)
-            lens(mut c, p, 5.5, 7.5)
-        },
-        .Rebuild => {
-            c.arc(at(p, 8.0, 8.0), 5.5 * p.k, 0.5, 4.8, ui.canvas.StrokeStyle { width: 2.0 * p.k, ink: shade(p, 0x2F6FB5) })
-            tri(mut c, p, 12.0, 2.0, 15.0, 8.0, 9.0, 7.0, 0x2F6FB5)
-        },
-        .Fix => {
-            stroke(mut c, p, 3.0, 13.0, 9.5, 6.5, 3.0, 0x6B7A8F)
-            circle(mut c, p, 11.0, 5.0, 3.0, 2.0, 0x6B7A8F)
-        },
-        .Report => { sheet(mut c, p, 2.0, 1.0, 12.0, 14.0) },
-        .FixDat => {
-            sheet(mut c, p, 2.0, 1.0, 11.0, 13.0)
-            stroke(mut c, p, 12.0, 9.0, 12.0, 15.0, 2.2, 0x2E9E4F)
-            stroke(mut c, p, 9.0, 12.0, 15.0, 12.0, 2.2, 0x2E9E4F)
-        },
-        .Folder => { folder(mut c, p, 0xFFD666, 0xB8860B) },
-        .FolderGreen => { folder(mut c, p, 0x57C36B, 0x1F7A34) },
-        .FolderYellow => { folder(mut c, p, 0xFFD84D, 0xA87C00) },
-        .FolderRed => { folder(mut c, p, 0xF06A6A, 0x9E2A2A) },
-        .FolderGray => { folder(mut c, p, 0xCFCFCF, 0x8A8A8A) },
-        .FaceGreen => { face(mut c, p, 0x57C36B) },
-        .FaceYellow => { face(mut c, p, 0xFFD84D) },
-        .FaceRed => { face(mut c, p, 0xF06A6A) },
-        .FaceGray => { face(mut c, p, 0xC9C9C9) },
-        .DotGreen => { disc(mut c, p, 8.0, 8.0, 5.0, 0x2E9E4F) },
-        .DotYellow => { disc(mut c, p, 8.0, 8.0, 5.0, 0xE0A400) },
-        .DotRed => { disc(mut c, p, 8.0, 8.0, 5.0, 0xD13438) },
-        .DotGray => { disc(mut c, p, 8.0, 8.0, 5.0, 0xB0B0B0) },
-        .Close => {
-            stroke(mut c, p, 4.0, 4.0, 12.0, 12.0, 1.8, 0x3A3A3A)
-            stroke(mut c, p, 12.0, 4.0, 4.0, 12.0, 1.8, 0x3A3A3A)
-        },
-        .Up => { tri(mut c, p, 8.0, 4.0, 13.0, 11.0, 3.0, 11.0, 0x3A3A3A) },
-        .Down => { tri(mut c, p, 3.0, 5.0, 13.0, 5.0, 8.0, 12.0, 0x3A3A3A) },
-        .Save => {
-            block(mut c, p, 2.0, 2.0, 12.0, 12.0, 0x3A5F8A)
-            block(mut c, p, 4.5, 2.0, 7.0, 4.5, 0xD7E3F0)
-            block(mut c, p, 4.0, 9.0, 8.0, 5.0, 0xFFFFFF)
-        },
-        .Hash => {
-            stroke(mut c, p, 6.0, 2.0, 4.5, 14.0, 1.6, 0x3A3A3A)
-            stroke(mut c, p, 11.5, 2.0, 10.0, 14.0, 1.6, 0x3A3A3A)
-            stroke(mut c, p, 2.5, 5.5, 14.0, 5.5, 1.6, 0x3A3A3A)
-            stroke(mut c, p, 2.0, 10.5, 13.5, 10.5, 1.6, 0x3A3A3A)
-        },
-        .Send => {
-            stroke(mut c, p, 2.0, 8.0, 10.0, 8.0, 2.6, 0x2F6FB5)
-            tri(mut c, p, 8.5, 3.0, 14.5, 8.0, 8.5, 13.0, 0x2F6FB5)
-        },
-        .Clear => {
-            stroke(mut c, p, 4.0, 11.0, 10.0, 5.0, 5.0, 0xE07A9A)
-            stroke(mut c, p, 2.0, 14.5, 14.0, 14.5, 1.2, 0x3A3A3A)
-        },
+        .TabProfiles => 0,
+        .TabScanner => 1,
+        .TabBuilder => 2,
+        .TabNavigator => 3,
+        .TabUpdater => 4,
+        .TabStatistics => 5,
+        .TabCommunity => 6,
+        .TabSettings => 7,
+        .TabHelp => 8,
+        .ImportDat => 9,
+        .ImportMame => 10,
+        .OpenDb => 11,
+        .NewDb => 12,
+        .Report => 13,
+        .NewFolder => 14,
+        .LoadProfiles => 15,
+        .Properties => 16,
+        .Delete => 17,
+        .BatchScan => 18,
+        .FindNext => 19,
+        .FindPrev => 20,
+        .TreeAll => 21,
+        .TreeDefault => 22,
+        .TreeFolderClosed => 23,
+        .TreeFolderOpen => 24,
+        .FaceGreen => 25,
+        .FaceYellow => 26,
+        .FaceRed => 27,
+        .FaceGray => 28,
+        .DatGeneric => 29,
+        .Scan => 30,
+        .ScanAll => 31,
+        .Rebuild => 32,
+        .RebuildAll => 33,
+        .FixDat => 34,
+        .BatchFixDat => 35,
+        .Emulators => 36,
+        .SendToBuilder => 37,
+        .CloseTab => 38,
+        .CloseTabs => 39,
+        .RailDirs => 40,
+        .RailImages => 41,
+        .RailFilter => 42,
+        .RailUpdater => 43,
+        .FolderGreen => 44,
+        .FolderYellow => 45,
+        .FolderRed => 46,
+        .FolderGray => 47,
+        .SetParent => 48,
+        .SetClone => 49,
+        .DotGreen => 50,
+        .DotYellow => 51,
+        .DotRed => 52,
+        .DotGray => 53,
+        .RomChip => 54,
+        .HashFolder => 55,
+        .CheckMd5 => 56,
+        .CheckSha1 => 57,
+        .SaveDat => 58,
+        .ClearBuilder => 59,
+        .HeaderScan => 60,
+        .HeaderRebuild => 61,
+        .SecProfile => 62,
+        .SecDirs => 63,
+        .SecOptions => 64,
+        .SecProgress => 65,
+        .BtnLog => 66,
+        .OptHourglass => 67,
+        .OptDecide => 68,
+        .Dir7z => 69,
+        .DirZip => 70,
+        .DirAdd => 71,
+        .DirRemove => 72,
+        .DirFormat => 73,
+        .Browse => 74,
+        .BtnStart => 75,
+        .BtnStop => 76,
+        .BtnFix => 77,
+        .LogGood => 78,
+        .LogWarn => 79,
+        .LogError => 80,
+        .LogFix => 81,
+        .LogUnneeded => 82,
+        .LogAutoscroll => 83,
+        .LogAutoresize => 84,
+        .LogClear => 85,
+        .LogSave => 86,
+        .HeaderSettings => 87,
+        .CatGeneral => 88,
+        .CatDirectories => 89,
+        .CatUpdater => 90,
+        .CatCommunity => 91,
+        .CatMisc => 92,
+        .CatAdvanced => 93,
+        .CatInformation => 94,
+        .CatDonate => 95,
+        .FlagEn => 96,
+        .BtnOk => 97,
+        .BtnApply => 98,
+        .BtnClose => 99,
+        .StatusDb => 100,
+        .StatusPin => 101,
     }
 }
 
-/// Declares `icon` as a `size` point square; `faded` draws it grey for disabled controls.
-pub fn paint_icon<Msg>(mut v: ui.View<Msg>, key: str, icon: app.Icon, size: f32, faded: bool) {
-    let pen = Pen { k: size / 16.0, faded }
-    v.canvas(key, ui.Size { w: size, h: size }, |mut c, _t| {
-        draw_icon(mut c, pen, icon)
-    })
+pub fn app_icon_to_rom(icon: app.Icon) -> Option<RomIcon> {
+    match icon {
+        .FaceGreen => .Some(.FaceGreen),
+        .FaceYellow => .Some(.FaceYellow),
+        .FaceRed => .Some(.FaceRed),
+        .FaceGray => .Some(.FaceGray),
+        .Folder => .Some(.TreeFolderClosed),
+        .FolderGreen => .Some(.FolderGreen),
+        .FolderYellow => .Some(.FolderYellow),
+        .FolderRed => .Some(.FolderRed),
+        .FolderGray => .Some(.FolderGray),
+        .DotGreen => .Some(.DotGreen),
+        .DotYellow => .Some(.DotYellow),
+        .DotRed => .Some(.DotRed),
+        .DotGray => .Some(.DotGray),
+        .Open => .Some(.LoadProfiles),
+        .Import => .Some(.ImportDat),
+        .NewFolder => .Some(.NewFolder),
+        .Properties => .Some(.Properties),
+        .Remove => .Some(.Delete),
+        .ScanAll => .Some(.BatchScan),
+        .Send => .Some(.SendToBuilder),
+        .Close => .Some(.BtnClose),
+        _ => .None,
+    }
+}
+
+pub extern service IconAssetSys {
+    @target(os = "windows", os = "linux", os = "macos")
+    fn icon_info(id: u32, mut out_w: u32, mut out_h: u32) -> u32 = "rommue_icon_info"
+    @target(os = "windows", os = "linux", os = "macos")
+    fn icon_copy(id: u32, mut dst: [u8], cap: u64) -> u32 = "rommue_icon_copy"
+}
+
+/// GPU image ids belong to a single `ui.Window`; keep one table per open window.
+pub struct WindowIcons {
+    pub ids: Vec<ui.ImageId> = Vec.new()
+}
+
+pub fn empty_window_icons() -> WindowIcons {
+    WindowIcons { ids: Vec.new() }
+}
+
+pub fn upload_window_icons(mut sh: ui.Window) -> WindowIcons needs { ui.WindowHost, IconAssetSys } {
+    let ids: Vec<ui.ImageId> = Vec.with_capacity(ICON_COUNT)
+    let scratch: buf<u8> = std.buf.filled<u8>(8192u64, 0u8)
+    for idx in 0..ICON_COUNT {
+        let w: u32 = 0u32
+        let h: u32 = 0u32
+        let need: u32 = IconAssetSys.icon_info(idx.to_u32(), mut w, mut h)
+        if need == 0u32 || w == 0u32 || h == 0u32 || need.to_u64() > 8192u64 {
+            ids.push(ui.ImageId.none())
+            continue
+        }
+        let copied: u32 = {
+            let dst: [u8] = std.buf.slice_mut<u8>(mut scratch, 0u64, need.to_u64())
+            IconAssetSys.icon_copy(idx.to_u32(), mut dst, need.to_u64())
+        }
+        if copied != need {
+            ids.push(ui.ImageId.none())
+            continue
+        }
+        let pixels: [u8] = std.buf.slice<u8>(scratch, 0u64, need.to_u64())
+        ids.push(sh.upload_image(pixels, w.to_u64(), h.to_u64()))
+    }
+    WindowIcons { ids: move ids }
+}
+
+pub fn icon_id(icons: WindowIcons, icon: RomIcon) -> ui.ImageId {
+    let idx: u64 = rom_icon_index(icon)
+    if idx < icons.ids.len() { icons.ids[idx] } else { ui.ImageId.none() }
+}
+
+pub fn draw_rom_icon<Msg>(
+    mut v: ui.View<Msg>,
+    s: Styles,
+    icons: WindowIcons,
+    key: str,
+    icon: RomIcon,
+    size: f32,
+    faded: bool,
+) {
+    let id: ui.ImageId = icon_id(icons, icon)
+    if id.is_none() {
+        v.spacer(key, .Fixed { pt: size }, .Fixed { pt: size })
+    } else if faded {
+        v.image_styled(key, ui.Size { w: size, h: size }, id, s.icon_faded)
+    } else {
+        v.image(key, ui.Size { w: size, h: size }, id)
+    }
 }
