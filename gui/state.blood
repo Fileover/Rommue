@@ -7,6 +7,7 @@ pub enum Event {
     App(app.Msg),
     ToggleTheme,
     List { table: app.TableId, event: poraui.ListEvent },
+    ColResize { col: u64, kind: ui.DragKind, dx: f32, avail_w: f32 },
     NavTab { nav: poraui.Navigation },
     NavRadio { field: app.FieldId, nav: poraui.Navigation },
     NavCategory { nav: poraui.Navigation },
@@ -32,6 +33,9 @@ pub struct Gui {
     pub last_click_row: u64 = 0,
     pub last_click_ns: u64 = 0,
     pub dialog_open: bool = false,
+    pub profile_widths: Vec<f32> = [],
+    pub drag_col: Option<u64> = .None,
+    pub drag_start_w: f32 = 0.0,
 }
 
 priv fn empty_collections() -> Vec<poraui.Collection> {
@@ -53,11 +57,13 @@ priv fn empty_columns() -> Vec<Vec<poraui.TableColumn>> {
 /// Builds a new PoraUI GUI state starting in Dark + BloodRed.
 pub fn new_gui(move core: app.State, dark: bool) -> Gui {
     let mode: poraui.theme.Appearance = if dark { .Dark } else { .Light }
+    let profile_widths: Vec<f32> = load_profile_widths(core.library.profile_columns)
     let g: Gui = Gui {
         core: move core,
         theme: poraui.theme.Theme.skin(mode, .BloodRed),
         tables: empty_collections(),
         columns: empty_columns(),
+        profile_widths: move profile_widths,
     }
     sync_tables(mut g)
     g
@@ -331,6 +337,23 @@ priv fn handle_event(mut g: Gui, move event: Event) needs { std.sys.Fs, std.sys.
         .DismissToast { key } => {
             g.notices.retain { n => n.key != key }
         },
+        .ColResize { .. } => {},
+    }
+}
+
+/// Handles OS file drops on the Profiles view and emits a toast when profiles are imported.
+pub fn handle_dropped_files(mut g: Gui, move paths: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    if paths.is_empty() {
+        return
+    }
+    let before: u64 = g.core.library.profiles.len()
+    app.update(mut g.core, app.Msg.DropFiles { paths: move paths })
+    sync_tables(mut g)
+    let after: u64 = g.core.library.profiles.len()
+    if after > before {
+        let added: u64 = after - before
+        let detail: str = if added == 1 { g.core.library.profiles[after - 1].description.clone() } else { "$added profiles imported" }
+        push_notice(mut g, "DAT imported", detail, .Success)
     }
 }
 
@@ -373,6 +396,42 @@ impl ui.App<Event> for Gui {
                     .Pick { .. } | .Sort { .. } => {
                         g.queue.push(.List { table, event })
                     },
+                }
+            },
+            .ColResize { col, kind, dx, avail_w } => {
+                if col < PROFILE_COL_COUNT {
+                    match kind {
+                        .Start => {
+                            let current: Vec<f32> = resolve_profile_widths(g.profile_widths, avail_w)
+                            g.profile_widths = move current
+                            g.drag_col = .Some(col)
+                            g.drag_start_w = g.profile_widths[col]
+                        },
+                        .Move => {
+                            if g.drag_col == .Some(col) {
+                                let resolved: Vec<f32> = resolve_profile_widths(g.profile_widths, avail_w)
+                                resolved[col] = clamp_profile_col(col, g.drag_start_w + dx)
+                                g.profile_widths = move resolved
+                            }
+                        },
+                        .End => {
+                            if g.drag_col == .Some(col) {
+                                let resolved: Vec<f32> = resolve_profile_widths(g.profile_widths, avail_w)
+                                resolved[col] = clamp_profile_col(col, g.drag_start_w + dx)
+                                g.profile_widths = move resolved
+                                g.drag_col = .None
+                                g.queue.push(.App(app.Msg.SetProfileColumns { widths: profile_widths_u64(g.profile_widths) }))
+                            }
+                        },
+                        .Cancel => {
+                            if g.drag_col == .Some(col) {
+                                let resolved: Vec<f32> = resolve_profile_widths(g.profile_widths, avail_w)
+                                resolved[col] = clamp_profile_col(col, g.drag_start_w)
+                                g.profile_widths = move resolved
+                                g.drag_col = .None
+                            }
+                        },
+                    }
                 }
             },
             .NavTab { nav } => {

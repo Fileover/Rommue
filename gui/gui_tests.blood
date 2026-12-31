@@ -29,13 +29,30 @@ priv fn settle_jobs(mut h: poraui.scene.Harness<Gui, Event>) needs { std.sys.Fs,
     h.redraw()
 }
 
-priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+priv fn drag_and_pump(mut h: poraui.scene.Harness<Gui, Event>, path: str, dx: f32) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let .Some(box) = h.find(path) else { assert false }
+    let x: f32 = box.x + box.w * 0.5
+    let y: f32 = box.y + box.h * 0.5
+    h.input(.Move { x, y })
+    h.input(.Down { x, y })
+    h.input(.Move { x: x + dx, y })
+    h.input(.Up { x: x + dx, y })
+    let _ = pump_gui(mut h.model)
+    h.redraw()
+}
+
+priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, rom.ArchiveError } {
+    let data_dir: str = rom.join_path(root, "data")
     let dat_path: str = rom.join_path(root, "sample.dat")
+    let zip_src: str = rom.join_path(root, "zip-src")
+    let zip_path: str = rom.join_path(root, "dropped.zip")
     let roms_dir: str = rom.join_path(root, "roms")
     put_test_file(dat_path, sample_dat_xml())?
+    put_test_file(rom.join_path(zip_src, "dropped.dat"), sample_dat_xml())?
+    rom.create_archive(rom.find_seven_zip(""), zip_path, zip_src, "zip")?
     put_test_file(rom.join_path(roms_dir, "wrong.bin"), "alpha data")?
 
-    let model: Gui = new_gui(app.new_state(rom.join_path(root, "data")), true)
+    let model: Gui = new_gui(app.new_state(data_dir), true)
     let h: poraui.scene.Harness<Gui, Event> = poraui.scene.Harness.open<Gui, Event>(move model, 1360.0, 820.0, true)
     h.redraw()
 
@@ -63,11 +80,37 @@ priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.
     assert h.model.core.rows.len() == 1
     assert h.model.tables[table_index(.Profiles)].total() == 1
 
+    // Drag Profiles columns 0 and 1 to resize and confirm persistence on reload.
+    let initial_widths: Vec<f32> = resolve_profile_widths(h.model.profile_widths, 1088.0)
+    drag_and_pump(mut h, "root/shell/workspace/profiles-view/profiles-table/head/resize-0", 80.0)
+    drag_and_pump(mut h, "root/shell/workspace/profiles-view/profiles-table/head/resize-1", 40.0)
+    let expected_w0: u64 = std.f32.round(clamp_profile_col(0, initial_widths[0] + 80.0)).to_u64()
+    let expected_w1: u64 = std.f32.round(clamp_profile_col(1, initial_widths[1] + 40.0)).to_u64()
+    let reloaded: Gui = new_gui(app.new_state(data_dir), true)
+    assert reloaded.profile_widths.len() == PROFILE_COL_COUNT
+    assert std.f32.round(reloaded.profile_widths[0]).to_u64() == expected_w0
+    assert std.f32.round(reloaded.profile_widths[1]).to_u64() == expected_w1
+
+    // Dropping a .zip archive on Profiles imports its DAT and emits a toast notice.
+    handle_dropped_files(mut h.model, [zip_path.clone()])
+    h.redraw()
+    assert h.model.core.rows.len() == 2
+    assert !h.model.notices.is_empty()
+
+    // Select the first profile again before loading into Scanner.
+    app.update(mut h.model.core, app.Msg.RowClick { table: .Profiles, row: 0, toggle: false, range: false })
+    sync_tables(mut h.model)
+    h.redraw()
+
     // Load selected profile into Scanner view via header action button.
     click_and_pump(mut h, "root/shell/workspace/header/bar/act-0/action")
     assert h.model.core.view == .Scanner
     assert h.model.core.tabs.len() == 1
     assert h.model.tables[table_index(.Sets)].total() == 2
+
+    // Drops while on Scanner view are ignored.
+    handle_dropped_files(mut h.model, [zip_path])
+    assert h.model.core.library.profiles.len() == 2
 
     // Open Scan modal, add ROM folder, start scan, check log, apply fixes, and close.
     click_and_pump(mut h, "root/shell/workspace/header/bar/act-0/action")
@@ -112,7 +155,7 @@ priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.
     click_and_pump(mut h, "root/shell/sidebar/nav-5/action")
     assert h.model.core.view == .Statistics
     assert h.find("root/shell/workspace/stats-view/completion-card/comp-row/rom-ring").is_some()
-    assert h.model.tables[table_index(.Statistics)].total() == 1
+    assert h.model.tables[table_index(.Statistics)].total() == 2
 
     // Builder view: hash ROM folder and write XML DAT.
     click_and_pump(mut h, "root/shell/sidebar/nav-2/action")
@@ -172,7 +215,7 @@ priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.
     assert h.settle(60)
     click_and_pump(mut h, "root/confirm-remove/place/panel/actions/confirm/action")
     assert h.model.core.dialog == .None
-    assert h.model.core.library.profiles.is_empty()
+    assert h.model.core.library.profiles.len() == 1
 }
 
 test "PoraUI end-to-end workflows via scene harness" {

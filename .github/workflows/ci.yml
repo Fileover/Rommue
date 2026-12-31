@@ -86,7 +86,7 @@ jobs:
       - name: CLI smoke test and headless GUI screenshots
         shell: python
         run: |
-          import os, pathlib, subprocess, tempfile, zlib
+          import os, pathlib, shutil, subprocess, tempfile, zipfile, zlib
 
           cli = "dist/rommue-cli.exe" if os.name == "nt" else "dist/rommue-cli"
           gui = "dist/rommue.exe" if os.name == "nt" else "dist/rommue"
@@ -114,13 +114,16 @@ jobs:
               root = pathlib.Path(tmp)
               dat = root / "sample.dat"
               dat.write_text(dat_xml, encoding="utf-8")
+              dat_zip = root / "sample.zip"
+              with zipfile.ZipFile(dat_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  zf.writestr("sample.dat", dat_xml)
               roms = root / "roms"
               roms.mkdir()
               (roms / "wrong.bin").write_bytes(data_a)
               store = root / "data"
 
-              def run_cmd(cmd):
-                  res = subprocess.run(cmd, text=True, capture_output=True)
+              def run_cmd(cmd, cwd=None):
+                  res = subprocess.run(cmd, cwd=cwd, text=True, capture_output=True)
                   print(f"$ {' '.join(cmd)} -> {res.returncode}")
                   if res.stdout:
                       print(res.stdout.rstrip())
@@ -128,6 +131,15 @@ jobs:
                       print(res.stderr.rstrip())
                   assert res.returncode == 0, f"Command failed ({res.returncode}): {cmd}"
                   return res.stdout
+
+              # Verify default portable ./data beside executable (no --data flag).
+              portable_dir = root / "portable"
+              portable_dir.mkdir()
+              portable_cli = portable_dir / pathlib.Path(cli).name
+              shutil.copy2(cli, portable_cli)
+              run_cmd([str(portable_cli), "import", str(dat_zip)], cwd=str(root))
+              portable_lib = portable_dir / "data" / "library.json"
+              assert portable_lib.is_file(), f"Expected portable library at {portable_lib}"
 
               run_cmd([cli, "--data", str(store), "import", str(dat)])
               listing = run_cmd([cli, "--data", str(store), "list"])

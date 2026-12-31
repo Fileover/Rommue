@@ -290,7 +290,7 @@ priv fn apply_settings(mut state: State) needs { std.sys.Fs, std.sys.Env } {
     save_library(mut state)
 }
 
-priv fn accept_dialog(mut state: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+priv fn accept_dialog(mut state: State) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     match state.dialog {
         .Settings => {
             apply_settings(mut state)
@@ -372,7 +372,7 @@ priv fn remove_directory(mut state: State) needs { std.sys.Fs } {
     state.scan_dialog.directory_cursor = 0
 }
 
-priv fn path_chosen(mut state: State, purpose: Purpose, path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+priv fn path_chosen(mut state: State, purpose: Purpose, path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     match purpose {
         .ImportDat => { import_dat(mut state, path) },
         .AddDirectory => { add_directory(mut state, path) },
@@ -406,7 +406,7 @@ priv fn path_chosen(mut state: State, purpose: Purpose, path: str) needs { std.s
     }
 }
 
-priv fn run_command(mut state: State, command: Command) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+priv fn run_command(mut state: State, command: Command) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let idle: bool = !busy(state)
     match command {
         .Nothing => {},
@@ -429,7 +429,7 @@ priv fn run_command(mut state: State, command: Command) needs { std.sys.Fs, std.
         },
         .ShowHelp => { open_dialog(mut state, .Help) },
         .LoadProfiles => { open_profiles(mut state, chosen_profiles(state)) },
-        .ImportDat => { state.effects.push(.PickFile { purpose: .ImportDat, title: path_title(.ImportDat), extensions: ["dat", "xml"] }) },
+        .ImportDat => { state.effects.push(.PickFile { purpose: .ImportDat, title: path_title(.ImportDat), extensions: ["dat", "xml", "zip", "rar", "7z"] }) },
         .NewFolder => {
             state.input = ""
             open_dialog(mut state, .NewFolder)
@@ -672,6 +672,15 @@ pub fn update(mut state: State, move msg: Msg) needs { std.sys.Fs, std.sys.Env, 
         .Choose { field, index } => { choose_field(mut state, field, index) },
         .PickCategory { index } => { state.settings_category = std.num.min(index, 4) },
         .PathChosen { purpose, path } => { path_chosen(mut state, purpose, path) },
+        .DropFiles { paths } => {
+            if state.view == .Profiles && state.dialog == .None && !busy(state) {
+                import_paths(mut state, paths)
+            }
+        },
+        .SetProfileColumns { widths } => {
+            state.library.profile_columns = move widths
+            save_library(mut state)
+        },
         .PickerUnavailable { purpose } => { ask_path_here(mut state, purpose) },
         .CloseMenu => { state.menu_table = .None },
         .Tick => { tick(mut state) },

@@ -289,3 +289,27 @@ test "folders listed twice or inside each other are read once" {
         repeated_folders(temp.path())?
     }
 }
+
+test "portable data dir resolves beside executable and profile columns round trip" {
+    provide { std.sys.Host } {
+        assert resolve_data_dir("/custom/data") == "/custom/data"
+        if std.os.windows() {
+            let win_data: str = exe_data_dir("\\\\?\\C:\\Tools\\Rommue\\rommue.exe")
+            assert same_path(win_data, "C:\\Tools\\Rommue\\data")
+            let plain_data: str = exe_data_dir("C:\\Tools\\Rommue\\rommue.exe")
+            assert same_path(plain_data, "C:\\Tools\\Rommue\\data")
+        } else {
+            assert exe_data_dir("/opt/rommue/rommue") == "/opt/rommue/data"
+        }
+        assert exe_data_dir("rommue") == "data"
+        let resolved: str = resolve_data_dir("")
+        assert base_name(resolved) == "data" || std.sys.Env.var("ROMMUE_DATA").is_some()
+        let legacy: Library = std.json.decode<Library>("{}")?
+        assert legacy.profile_columns.is_empty()
+        let library: Library = Library { profile_columns: [420, 90, 96, 108, 84, 112] }
+        let back: Library = std.json.decode<Library>(std.json.encode(library))?
+        assert back.profile_columns.len() == 6
+        assert back.profile_columns[0] == 420
+        assert back.profile_columns[5] == 112
+    }
+}

@@ -125,9 +125,22 @@ priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Pro
     let w: ui.Scene<Event> = ui.Scene.open<Event>(4096, WINDOW_W, WINDOW_H)
     defer w.close()
     poraui.scene.reserve_motion(mut w)
+    let _ = drop_attach(sh.host_handle())
+    defer drop_detach()
+    let drop_enabled: bool = false
     let ev: [ui.engine.HostEvent; 32] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }; 32]
     let armed: bool = false
     while sh.is_open() {
+        let can_drop: bool = g.core.view == .Profiles && g.core.dialog == .None && !app.busy(g.core)
+        if can_drop != drop_enabled {
+            drop_enable(can_drop)
+            drop_enabled = can_drop
+        }
+        let dropped: Vec<str> = poll_dropped_files()
+        if !dropped.is_empty() {
+            handle_dropped_files(mut g, move dropped)
+            w.invalidate()
+        }
         if (sh.core.theme is .Dark) != g.theme.is_dark() {
             let _ = sh.set_theme(if g.theme.is_dark() { .Dark } else { .Light })
             w.invalidate()
@@ -145,6 +158,12 @@ priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Pro
             w.invalidate()
         }
         let kind = w.step_host(g, mut sh)
+        let cursor: ui.PointerCursor = if g.drag_col.is_some() || is_profile_resize_handle(w.hovered()) {
+            .ResizeEW
+        } else {
+            poraui.resolve_cursor(w, g.theme)
+        }
+        let _ = sh.set_cursor(cursor)
         let active: bool = w.wants_frame()
         if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() || (armed && !active) {
             let _ = sh.present(mut w, kind, active)

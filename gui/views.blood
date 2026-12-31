@@ -223,7 +223,7 @@ priv fn draw_profiles_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
         if row_count == 0 {
             poraui.empty_state(mut v, "empty-profiles", t, poraui.EmptyState {
                 title: "No DAT profiles yet",
-                description: "Import a Logiqx XML, MAME, software list, or clrmamepro DAT file to begin managing your ROM collection.",
+                description: "Import or drag and drop .dat, .xml, .zip, .rar, or .7z files here to begin managing your ROM collection.",
                 icon: .Some(.Layers),
                 surface: .Default,
                 padding: 32.0,
@@ -235,17 +235,22 @@ priv fn draw_profiles_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
                 }, run_cmd(.ImportDat))
             }
         } else {
+            let vp_w: f32 = v.width()
+            let sidebar_w: f32 = if vp_w < 900.0 { 68.0 } else { 224.0 }
+            let avail_w: f32 = std.f32.max(540.0, vp_w - sidebar_w - 48.0)
             for panel in screen.panels {
                 if panel is .Grid { table, .. } {
                     let visible_rows: u64 = std.num.clamp(((v.height() - 250.0) / 38.0).to_u64(), 6u64, 18u64)
-                    draw_table_box(mut v, g, table, visible_rows, 38.0)
+                    draw_profiles_table(mut v, g, table, visible_rows, 38.0, avail_w)
                 }
             }
         }
         for panel in screen.panels {
             if panel is .Counters { items, notes } {
+                let foot_notes: Vec<str> = notes.clone()
+                foot_notes.push("Drop .dat / .zip / .rar / .7z to import")
                 poraui.card(mut v, "counters-card", t, poraui.Card { padding: 10.0, gap: 6.0 }) { mut v =>
-                    draw_counters(mut v, "counters", items, notes, t)
+                    draw_counters(mut v, "counters", items, foot_notes, t)
                 }
             }
         }

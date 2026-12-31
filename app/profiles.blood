@@ -163,50 +163,179 @@ pub fn find_profile(mut state: State, forward: bool) {
     state.status = "Not found: ${state.find}"
 }
 
-pub fn import_dat(mut state: State, path: str) needs { std.sys.Fs, std.sys.Clock } {
+pub fn is_dat_extension(ext: str) -> bool {
+    ext == "dat" || ext == "xml"
+}
+
+pub fn is_archive_dat_extension(ext: str) -> bool {
+    ext == "zip" || ext == "rar" || ext == "7z"
+}
+
+priv fn cleanup_dir(path: str) needs { std.sys.Fs } {
+    let _ = try {
+        std.sys.Fs.remove_tree(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn import_one_dat_file(mut state: State, disk_path: str, display_path: str, mut notes: rom.ImportNotes) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { rom.DatError, std.sys.IoError } {
+    let dat: rom.Dat = rom.load_dat(disk_path, mut notes)?
+    let id: u64 = state.library.next_id
+    let info: rom.ProfileInfo = rom.ProfileInfo {
+        id,
+        name: dat.name.clone(),
+        description: dat.description.clone(),
+        version: dat.version.clone(),
+        folder: if state.folder == ALL_FOLDERS { 0 } else { state.folder },
+        dat_path: display_path.clone(),
+        added: rom.now_text(),
+        total_sets: dat.games.len(),
+        total_roms: dat.rom_count(),
+    }
+    rom.save_profile(state.data_dir, id, rom.ProfileData { dat: move dat })?
+    state.library.next_id = id + 1
+    state.library.profiles.push(move info)
+    id
+}
+
+priv fn import_archive_dats(
+    mut state: State,
+    archive_path: str,
+    mut notes: rom.ImportNotes,
+    mut errors: Vec<str>,
+    mut imported: u64,
+    mut last_id: u64,
+    mut last_name: str,
+) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let base: str = rom.base_name(archive_path)
+    let exe: str = seven_zip(state)
+    if exe.is_empty() {
+        errors.push("$base: 7-Zip was not found. Set its path in Settings > Advanced.")
+        return
+    }
+    let has_dat: bool = false
     try {
-        let notes: rom.ImportNotes = rom.ImportNotes {}
-        let dat: rom.Dat = rom.load_dat(path, mut notes)?
-        let id: u64 = state.library.next_id
-        let info: rom.ProfileInfo = rom.ProfileInfo {
-            id,
-            name: dat.name.clone(),
-            description: dat.description.clone(),
-            version: dat.version.clone(),
-            folder: if state.folder == ALL_FOLDERS { 0 } else { state.folder },
-            dat_path: path.clone(),
-            added: rom.now_text(),
-            total_sets: dat.games.len(),
-            total_roms: dat.rom_count(),
+        let entries: Vec<rom.Entry> = rom.list_archive(exe, archive_path)?
+        for e in entries {
+            if is_dat_extension(rom.extension_of(e.name)) && rom.clean_rom_name(e.name).is_some() {
+                has_dat = true
+                break
+            }
         }
-        rom.save_profile(state.data_dir, id, rom.ProfileData { dat: move dat })?
-        state.library.next_id = id + 1
-        state.library.profiles.push(move info)
+    } catch {
+        rom.ArchiveError { message } => {
+            errors.push("$base: $message")
+            return
+        },
+    }
+    if !has_dat {
+        errors.push("$base: No .dat or .xml files found inside archive.")
+        return
+    }
+    // Keep extraction inside data_dir so portable installs write nowhere else.
+    let tmp_dir: str = rom.join_path(state.data_dir, ".rommue-import-${std.os.current_pid()}-${std.perf.now_ns()}")
+    try {
+        std.sys.Fs.make_dir_all(tmp_dir)?
+        defer cleanup_dir(tmp_dir)
+        rom.extract_archive(exe, archive_path, tmp_dir)?
+        let files: Vec<str> = rom.walk_files(tmp_dir)?
+        for rel in files {
+            if !is_dat_extension(rom.extension_of(rel)) {
+                continue
+            }
+            let disk: str = rom.join_path(tmp_dir, rel)
+            let display: str = "$archive_path::$rel"
+            try {
+                let id: u64 = import_one_dat_file(mut state, disk, display, mut notes)?
+                imported += 1
+                last_id = id
+                last_name = rom.base_name(rel)
+            } catch {
+                rom.DatError { message } => { errors.push("$base::$rel: $message") },
+                std.sys.IoError { path: failed, kind } => { errors.push("$base::$rel: $failed ($kind)") },
+            }
+        }
+    } catch {
+        rom.ArchiveError { message } => { errors.push("$base: $message") },
+        std.sys.IoError { path: failed, kind } => { errors.push("$base: $failed ($kind)") },
+    }
+}
+
+priv fn join_names(items: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..items.len() {
+        if i > 0 {
+            out = "$out, "
+        }
+        out = "$out${items[i]}"
+    }
+    out
+}
+
+pub fn import_paths(mut state: State, paths: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    if paths.is_empty() {
+        return
+    }
+    let notes: rom.ImportNotes = rom.ImportNotes {}
+    let errors: Vec<str> = Vec.new()
+    let unsupported: Vec<str> = Vec.new()
+    let imported: u64 = 0
+    let last_id: u64 = 0
+    let last_name: str = ""
+    for path in paths {
+        let ext: str = rom.extension_of(path)
+        if is_dat_extension(ext) {
+            try {
+                let id: u64 = import_one_dat_file(mut state, path, path, mut notes)?
+                imported += 1
+                last_id = id
+                last_name = rom.base_name(path)
+            } catch {
+                rom.DatError { message } => { errors.push("${rom.base_name(path)}: $message") },
+                std.sys.IoError { path: failed, kind } => { errors.push("${rom.base_name(path)}: $failed ($kind)") },
+            }
+        } else if is_archive_dat_extension(ext) {
+            import_archive_dats(mut state, path, mut notes, mut errors, mut imported, mut last_id, mut last_name)
+        } else {
+            unsupported.push(rom.base_name(path))
+        }
+    }
+    if imported > 0 {
         save_library(mut state)
         refresh_profile_rows(mut state)
         for r in 0..state.rows.len() {
-            if state.library.profiles[state.rows[r]].id == id {
+            if state.library.profiles[state.rows[r]].id == last_id {
                 move_profile_cursor(mut state, r)
             }
         }
-        state.status = "Imported ${rom.base_name(path)}"
-        let lines: Vec<str> = Vec.new()
-        if notes.unsafe_names > 0 {
-            lines.push("${notes.unsafe_names} entries skipped: names that are not safe file names.")
-        }
-        if notes.disks > 0 {
-            lines.push("${notes.disks} disk (CHD) entries skipped: not supported.")
-        }
-        if notes.duplicates > 0 {
-            lines.push("${notes.duplicates} duplicate entries skipped.")
-        }
-        if !lines.is_empty() {
-            show_message(mut state, "DAT imported", move lines)
-        }
-    } catch {
-        rom.DatError { message } => { show_message(mut state, "Could not import the DAT", [rom.base_name(path), message]) },
-        std.sys.IoError { path: failed, kind } => { report_io(mut state, "Could not import the DAT", failed, kind) },
+        state.status = if imported == 1 { "Imported $last_name" } else { "Imported $imported profiles" }
     }
+    let lines: Vec<str> = Vec.new()
+    for err in errors {
+        lines.push(err.clone())
+    }
+    if !unsupported.is_empty() {
+        lines.push("Unsupported file(s) skipped (supported: .dat, .xml, .zip, .rar, .7z): ${join_names(unsupported)}")
+    }
+    if notes.unsafe_names > 0 {
+        lines.push("${notes.unsafe_names} entries skipped: names that are not safe file names.")
+    }
+    if notes.disks > 0 {
+        lines.push("${notes.disks} disk (CHD) entries skipped: not supported.")
+    }
+    if notes.duplicates > 0 {
+        lines.push("${notes.duplicates} duplicate entries skipped.")
+    }
+    if !lines.is_empty() {
+        let title: str = if imported > 0 { "DAT import notes" } else { "Could not import the DAT" }
+        show_message(mut state, title, move lines)
+    }
+}
+
+pub fn import_dat(mut state: State, path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    import_paths(mut state, [path.clone()])
 }
 
 pub fn remove_profiles(mut state: State) needs { std.sys.Fs } {

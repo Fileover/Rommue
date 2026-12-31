@@ -66,7 +66,7 @@ dist/rommue --data ./sample-data --theme dark --dialog settings --snap settings-
 
 ## Use
 
-1. **Profiles** > *Import DAT* (Logiqx XML, MAME `-listxml`, software list or clrmamepro).
+1. **Profiles** > *Import DAT* (or drag and drop `.dat`, `.xml`, `.zip`, `.rar`, or `.7z` files onto the Profiles screen). Columns in the Profiles table can be dragged to resize and their widths are saved automatically.
 2. Select the profile > *Load selected profiles* (or double-click it).
 3. **Scanner** > *Scan* > *Add folder* > *Start*.
 4. Review the log, then *Apply fixes*.
@@ -75,8 +75,8 @@ Replaced and unneeded archives are moved to the backup folder, never deleted. A 
 the backup or data folder is skipped by the scan. *Rebuild from path* takes missing ROMs from
 another folder and does not modify the files there. Run the first fix on a copy of your collection.
 
-Data folder, first match wins: `--data DIR`, `ROMMUE_DATA`, a `rommue-data` folder in the current
-directory (portable mode), `%APPDATA%\Rommue`, `~/.local/share/rommue`.
+Data folder, first match wins: `--data DIR`, `ROMMUE_DATA`, or a portable `data` folder next to
+the executable (`<exe_dir>/data`).
 
 Command line:
 
