@@ -142,6 +142,8 @@ priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.
     h.redraw()
     assert h.model.core.dialog == .PathInput
     app.update(mut h.model.core, app.Msg.Run { command: .DialogClose })
+    sync_tables(mut h.model)
+    h.redraw()
 
     // Profiles view: create folder, open Properties and cancel, delete profile via AlertDialog.
     click_and_pump(mut h, "root/shell/sidebar/nav-0/action")

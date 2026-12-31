@@ -104,7 +104,8 @@ priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Pro
         let opts: poraui.capture.Options = poraui.capture.Options {
             scene: "snap",
             dark,
-            frames: 4,
+            motion: .Instant,
+            frames: 2,
             snap,
         }
         return poraui.capture.run<Gui, Event>(
