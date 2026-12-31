@@ -1,0 +1,679 @@
+/// The contract a user interface drives: `screen`, `row`, `update` and `take_effects`.
+namespace app
+
+priv fn view_button(state: State, command: Command, label: str, icon: Icon, view: View) -> Button {
+    Button { command, label: label.clone(), icon, active: state.view == view }
+}
+
+/// Describes everything to draw for the current state.
+pub fn screen(state: State) -> Screen {
+    let out: Screen = Screen {
+        title: "$APP_NAME $APP_VERSION",
+        toolbar: [
+            view_button(state, .ShowProfiles, "Profiles", .Profiles, .Profiles),
+            view_button(state, .ShowScanner, "Scanner", .Scanner, .Scanner),
+            view_button(state, .ShowBuilder, "Builder", .Builder, .Builder),
+            Button { command: .ShowNavigator, label: "Navigator", icon: .Navigator, enabled: false },
+            Button { command: .ShowUpdater, label: "Updater", icon: .Updater, enabled: false },
+            view_button(state, .ShowStatistics, "Statistics", .Statistics, .Statistics),
+            Button { command: .ShowSettings, label: "Settings", icon: .Settings, enabled: !busy(state) },
+            Button { command: .ShowHelp, label: "Help", icon: .Help },
+        ],
+        status_left: "Current database : ${rom.join_path(state.data_dir, "library.json")}",
+        status_right: state.status.clone(),
+        dialog: current_dialog(state),
+    }
+    match state.view {
+        .Profiles => { profiles_screen(state, mut out) },
+        .Scanner => { scanner_screen(state, mut out) },
+        .Builder => { builder_screen(state, mut out) },
+        .Statistics => { statistics_screen(state, mut out) },
+    }
+    if state.menu_table is .Some(table) {
+        out.menu = menu_of(state, table)
+    }
+    out
+}
+
+priv fn menu_of(state: State, table: TableId) -> Vec<Button> {
+    let idle: bool = !busy(state)
+    match table {
+        .Profiles => [
+            Button { command: .LoadProfiles, label: "Load selected profiles", icon: .Open },
+            Button { command: .BatchScan, label: "Batch scan selected profiles", icon: .ScanAll, enabled: idle },
+            Button { command: .ShowProperties, label: "Properties", icon: .Properties, enabled: idle },
+            Button { command: .RemoveSelected, label: "Delete", icon: .Remove, enabled: idle },
+        ],
+        .Sets => [
+            Button { command: .SendToBuilder, label: "Send to builder", icon: .Send },
+            Button { command: .CopyName, label: "Copy name" },
+            Button { command: .OpenRomFolder, label: "Open ROM folder", icon: .Folder },
+        ],
+        .Roms => [
+            Button { command: .CopyName, label: "Copy filename" },
+            Button { command: .CopyCrc, label: "Copy CRC32" },
+        ],
+        _ => Vec.new(),
+    }
+}
+
+/// The content of one visible row of a table.
+pub fn row(state: State, table: TableId, i: u64) -> Row {
+    match table {
+        .Profiles => profile_row(state, i),
+        .Sets => set_row(state, i),
+        .Roms => rom_row(state, i),
+        .BuilderSets => builder_set_row(state, i),
+        .BuilderRoms => builder_rom_row(state, i),
+        .Log => log_row(state, i),
+        .Directories => directory_row(state, i),
+        .Statistics => statistics_row(state, i),
+    }
+}
+
+priv fn moved(at: u64, delta: i64, count: u64) -> u64 {
+    if count == 0 {
+        return 0
+    }
+    if delta < 0 {
+        let back: u64 = (0 - delta).to_u64()
+        if back > at { 0 } else { at - back }
+    } else {
+        std.num.min(at + delta.to_u64(), count - 1)
+    }
+}
+
+priv fn move_cursor(mut state: State, table: TableId, delta: i64) {
+    let t: u64 = state.tab
+    match table {
+        .Profiles => {
+            move_profile_cursor(mut state, moved(state.cursor, delta, state.rows.len()))
+        },
+        .Sets => {
+            if t < state.tabs.len() {
+                select_set(mut state, moved(state.tabs[t].cursor, delta, state.tabs[t].visible.len()))
+            }
+        },
+        .Roms => {
+            if t < state.tabs.len() {
+                state.tabs[t].rom_cursor = moved(state.tabs[t].rom_cursor, delta, state.tabs[t].visible_roms.len())
+            }
+        },
+        .BuilderSets => {
+            state.builder.set_cursor = moved(state.builder.set_cursor, delta, state.builder.dat.games.len())
+            state.builder.rom_cursor = 0
+        },
+        .BuilderRoms => {
+            let s: u64 = state.builder.set_cursor
+            if s < state.builder.dat.games.len() {
+                state.builder.rom_cursor = moved(state.builder.rom_cursor, delta, state.builder.dat.games[s].roms.len())
+            }
+        },
+        .Log => {
+            state.scan_dialog.log_cursor = moved(state.scan_dialog.log_cursor, delta, state.scan_dialog.log.len())
+        },
+        .Directories => {
+            state.scan_dialog.directory_cursor = moved(state.scan_dialog.directory_cursor, delta, dialog_directories(state).len())
+        },
+        .Statistics => {},
+    }
+}
+
+priv fn click_row(mut state: State, table: TableId, row: u64, toggle: bool, range: bool) {
+    match table {
+        .Profiles => { click_profile(mut state, row, toggle, range) },
+        .Sets => { select_set(mut state, row) },
+        .Roms => {
+            if state.tab < state.tabs.len() {
+                state.tabs[state.tab].rom_cursor = row
+            }
+        },
+        .BuilderSets => {
+            state.builder.set_cursor = row
+            state.builder.rom_cursor = 0
+        },
+        .BuilderRoms => { state.builder.rom_cursor = row },
+        .Log => { state.scan_dialog.log_cursor = row },
+        .Directories => { state.scan_dialog.directory_cursor = row },
+        .Statistics => {},
+    }
+}
+
+priv fn sort_table(mut state: State, table: TableId, column: u64) {
+    match table {
+        .Profiles => {
+            state.sort_descending = state.sort_column == .Some(column) && !state.sort_descending
+            state.sort_column = .Some(column)
+            refresh_profile_rows(mut state)
+        },
+        .Sets => {
+            let t: u64 = state.tab
+            if t < state.tabs.len() {
+                state.tabs[t].sort_descending = state.tabs[t].sort_column == .Some(column) && !state.tabs[t].sort_descending
+                state.tabs[t].sort_column = .Some(column)
+                refresh_sets(mut state.tabs[t])
+                state.scroll_serial += 1
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn toggle_filter(mut state: State, command: Command) {
+    let t: u64 = state.tab
+    if t >= state.tabs.len() {
+        return
+    }
+    match command {
+        .ToggleComplete => { state.tabs[t].show_complete = !state.tabs[t].show_complete },
+        .TogglePartial => { state.tabs[t].show_partial = !state.tabs[t].show_partial },
+        .ToggleEmpty => { state.tabs[t].show_empty = !state.tabs[t].show_empty },
+        .ToggleHaveRoms => { state.tabs[t].show_have = !state.tabs[t].show_have },
+        .ToggleMissingRoms => { state.tabs[t].show_missing = !state.tabs[t].show_missing },
+        _ => {},
+    }
+    refresh_sets(mut state.tabs[t])
+    state.scroll_serial += 1
+}
+
+priv fn current_profile_name(state: State) -> str {
+    if state.tab < state.tabs.len() {
+        if profile_index(state, state.tabs[state.tab].profile) is .Some(p) {
+            return rom.path_key_name(state.library.profiles[p].name)
+        }
+    }
+    "profile"
+}
+
+priv fn ask_save(mut state: State, purpose: Purpose, suggested: str) {
+    state.suggested = suggested.clone()
+    state.effects.push(.PickSavePath { purpose, title: path_title(purpose), suggested: suggested.clone() })
+}
+
+priv fn ask_folder(mut state: State, purpose: Purpose) {
+    state.effects.push(.PickFolder { purpose, title: path_title(purpose) })
+}
+
+priv fn open_rom_folder(mut state: State) {
+    if state.tab < state.tabs.len() {
+        if profile_index(state, state.tabs[state.tab].profile) is .Some(p) {
+            if !state.library.profiles[p].dirs.is_empty() {
+                state.effects.push(.OpenFolder { path: state.library.profiles[p].dirs[0].clone() })
+                return
+            }
+        }
+    }
+    show_message(mut state, "Open ROM folder", ["This profile has no ROM folder yet. Press \"Scan\" to add one."])
+}
+
+priv fn copy_selected(mut state: State, crc: bool) {
+    let t: u64 = state.tab
+    if t >= state.tabs.len() || state.tabs[t].visible.is_empty() {
+        return
+    }
+    let g: u64 = state.tabs[t].game
+    let from_roms: bool = state.menu_table == .Some(.Roms)
+    let text: str = ""
+    if from_roms || crc {
+        if state.tabs[t].rom_cursor < state.tabs[t].visible_roms.len() {
+            let r: u64 = state.tabs[t].visible_roms[state.tabs[t].rom_cursor]
+            text = if crc { rom.ascii_upper(state.tabs[t].data.dat.games[g].roms[r].crc) } else { state.tabs[t].data.dat.games[g].roms[r].name.clone() }
+        }
+    } else {
+        text = state.tabs[t].data.dat.games[g].name.clone()
+    }
+    if !text.is_empty() {
+        state.effects.push(.CopyText { text: move text })
+    }
+}
+
+priv fn open_dialog(mut state: State, kind: DialogKind) {
+    state.dialog = kind
+    state.dialog_below = .None
+}
+
+priv fn open_scan_dialog(mut state: State) {
+    state.scan_dialog = ScanDialog {}
+    open_dialog(mut state, .Scan)
+}
+
+priv fn open_properties(mut state: State) {
+    let ids: Vec<u64> = chosen_profiles(state)
+    if ids.is_empty() {
+        return
+    }
+    if profile_index(state, ids[0]) is .Some(p) {
+        state.draft_profile = state.library.profiles[p].clone()
+        state.scan_dialog.directory_cursor = 0
+        open_dialog(mut state, .Properties)
+    }
+}
+
+priv fn apply_properties(mut state: State) needs { std.sys.Fs } {
+    let .Some(p) = profile_index(state, state.draft_profile.id) else { return }
+    let split_changed: bool = state.library.profiles[p].split != state.draft_profile.split
+    state.library.profiles[p].description = state.draft_profile.description.clone()
+    state.library.profiles[p].folder = state.draft_profile.folder
+    state.library.profiles[p].split = state.draft_profile.split
+    state.library.profiles[p].dirs = state.draft_profile.dirs.clone()
+    if split_changed {
+        // The set of required ROMs changed, so the stored marks no longer apply.
+        state.library.profiles[p].last_scan = ""
+        state.library.profiles[p].have_sets = 0
+        state.library.profiles[p].have_roms = 0
+        state.library.profiles[p].fixable_roms = 0
+        if tab_index(state, state.draft_profile.id) is .Some(t) {
+            state.tabs[t].data.marks = Vec.new()
+            state.tabs[t].containers = Vec.new()
+            state.tabs[t].result = .None
+            refresh_tab(state.library, mut state.tabs[t])
+        }
+    }
+    save_library(mut state)
+    refresh_profile_rows(mut state)
+}
+
+priv fn close_dialog(mut state: State) {
+    if state.dialog == .Message || state.dialog == .PathInput {
+        state.dialog = state.dialog_below
+        state.dialog_below = .None
+    } else if state.dialog == .Scan && (state.scan.is_some() || state.fix.is_some()) {
+        return
+    } else {
+        state.dialog = .None
+    }
+}
+
+priv fn apply_settings(mut state: State) needs { std.sys.Fs, std.sys.Env } {
+    state.library.settings = state.draft.clone()
+    state.detected_seven_zip = seven_zip(state)
+    save_library(mut state)
+}
+
+priv fn accept_dialog(mut state: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    match state.dialog {
+        .Settings => {
+            apply_settings(mut state)
+            close_dialog(mut state)
+        },
+        .Properties => {
+            state.dialog = .None
+            apply_properties(mut state)
+        },
+        .NewFolder => {
+            state.dialog = .None
+            add_folder(mut state, state.input.clone())
+        },
+        .ConfirmRemove => {
+            state.dialog = .None
+            remove_profiles(mut state)
+        },
+        .PathInput => {
+            let purpose: Purpose = state.input_purpose
+            let path: str = state.input.trim().clone()
+            close_dialog(mut state)
+            if !path.is_empty() {
+                path_chosen(mut state, purpose, path)
+            }
+        },
+        _ => { close_dialog(mut state) },
+    }
+}
+
+priv fn write_text_file(mut state: State, path: str, text: str) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+        state.status = "Saved ${rom.base_name(path)}"
+    } catch {
+        std.sys.IoError { path: failed, kind } => { report_io(mut state, "Could not save the file", failed, kind) },
+    }
+}
+
+priv fn add_directory(mut state: State, path: str) needs { std.sys.Fs } {
+    if state.dialog == .Properties {
+        for d in state.draft_profile.dirs {
+            if rom.same_path(d, path) {
+                return
+            }
+        }
+        state.draft_profile.dirs.push(path.clone())
+        return
+    }
+    if state.tab >= state.tabs.len() {
+        return
+    }
+    if profile_index(state, state.tabs[state.tab].profile) is .Some(p) {
+        for d in state.library.profiles[p].dirs {
+            if rom.same_path(d, path) {
+                return
+            }
+        }
+        state.library.profiles[p].dirs.push(path.clone())
+        state.scan_dialog.plan = .None
+        save_library(mut state)
+    }
+}
+
+priv fn remove_directory(mut state: State) needs { std.sys.Fs } {
+    let at: u64 = state.scan_dialog.directory_cursor
+    if state.dialog == .Properties {
+        if at < state.draft_profile.dirs.len() {
+            let _ = state.draft_profile.dirs.remove(at) catch { _ => "" }
+        }
+    } else if state.tab < state.tabs.len() {
+        if profile_index(state, state.tabs[state.tab].profile) is .Some(p) {
+            if at < state.library.profiles[p].dirs.len() {
+                let _ = state.library.profiles[p].dirs.remove(at) catch { _ => "" }
+                state.scan_dialog.plan = .None
+                save_library(mut state)
+            }
+        }
+    }
+    state.scan_dialog.directory_cursor = 0
+}
+
+priv fn path_chosen(mut state: State, purpose: Purpose, path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    match purpose {
+        .ImportDat => { import_dat(mut state, path) },
+        .AddDirectory => { add_directory(mut state, path) },
+        .RebuildSource => {
+            open_scan_dialog(mut state)
+            state.scan_dialog.sources = [path.clone()]
+        },
+        .BackupFolder => {
+            if state.dialog == .Settings {
+                state.draft.backup_dir = path.clone()
+            } else {
+                state.library.settings.backup_dir = path.clone()
+                save_library(mut state)
+            }
+        },
+        .SevenZipProgram => { state.draft.seven_zip = path.clone() },
+        .HashFolder => { start_hash(mut state, path) },
+        .SaveDat => { write_text_file(mut state, path, rom.write_logiqx(builder_dat(state))) },
+        .SaveMissingList => {
+            if state.tab < state.tabs.len() {
+                let text: str = rom.missing_report(state.tabs[state.tab].data.dat, state.tabs[state.tab].data.marks)
+                write_text_file(mut state, path, text)
+            }
+        },
+        .SaveFixDat => {
+            if state.tab < state.tabs.len() {
+                let text: str = rom.write_logiqx(rom.missing_dat(state.tabs[state.tab].data.dat, state.tabs[state.tab].data.marks))
+                write_text_file(mut state, path, text)
+            }
+        },
+    }
+}
+
+priv fn run_command(mut state: State, command: Command) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let idle: bool = !busy(state)
+    match command {
+        .Nothing => {},
+        .ShowNavigator => {},
+        .ShowUpdater => {},
+        .ShowProfiles => {
+            state.view = .Profiles
+            refresh_profile_rows(mut state)
+        },
+        .ShowScanner => { state.view = .Scanner },
+        .ShowBuilder => { state.view = .Builder },
+        .ShowStatistics => { state.view = .Statistics },
+        .ShowSettings => {
+            if idle {
+                state.draft = state.library.settings.clone()
+                state.detected_seven_zip = seven_zip(state)
+                state.settings_category = 0
+                open_dialog(mut state, .Settings)
+            }
+        },
+        .ShowHelp => { open_dialog(mut state, .Help) },
+        .LoadProfiles => { open_profiles(mut state, chosen_profiles(state)) },
+        .ImportDat => { state.effects.push(.PickFile { purpose: .ImportDat, title: path_title(.ImportDat), extensions: ["dat", "xml"] }) },
+        .NewFolder => {
+            state.input = ""
+            open_dialog(mut state, .NewFolder)
+        },
+        .ShowProperties => {
+            if idle {
+                open_properties(mut state)
+            }
+        },
+        .RemoveSelected => {
+            let folder: bool = state.folder != ALL_FOLDERS && state.folder != 0
+            if idle && (!state.selected.is_empty() || folder) {
+                if state.library.settings.confirm_remove {
+                    open_dialog(mut state, .ConfirmRemove)
+                } else {
+                    remove_profiles(mut state)
+                }
+            }
+        },
+        .BatchScan => {
+            let ids: Vec<u64> = chosen_profiles(state)
+            if idle && !ids.is_empty() {
+                open_profiles(mut state, [ids[0]])
+                open_scan_dialog(mut state)
+                state.scan_dialog.show_log = true
+                let first: u64 = ids.remove(0) catch { _ => 0 }
+                start_scan(mut state, first, move ids)
+            }
+        },
+        .FindNext => {
+            if state.view == .Scanner { find_set(mut state, true) } else { find_profile(mut state, true) }
+        },
+        .FindPrevious => {
+            if state.view == .Scanner { find_set(mut state, false) } else { find_profile(mut state, false) }
+        },
+        .OpenScanner => {
+            if idle && state.tab < state.tabs.len() {
+                open_scan_dialog(mut state)
+            }
+        },
+        .RebuildFromPath => {
+            if idle { ask_folder(mut state, .RebuildSource) }
+        },
+        .SaveMissingList => { ask_save(mut state, .SaveMissingList, "missing_${current_profile_name(state)}.txt") },
+        .SaveFixDat => { ask_save(mut state, .SaveFixDat, "fix_${current_profile_name(state)}.dat") },
+        .OpenRomFolder => { open_rom_folder(mut state) },
+        .CloseTab => {
+            if idle { close_tab(mut state, state.tab) }
+        },
+        .ToggleComplete => { toggle_filter(mut state, command) },
+        .TogglePartial => { toggle_filter(mut state, command) },
+        .ToggleEmpty => { toggle_filter(mut state, command) },
+        .ToggleHaveRoms => { toggle_filter(mut state, command) },
+        .ToggleMissingRoms => { toggle_filter(mut state, command) },
+        .SendToBuilder => { send_to_builder(mut state) },
+        .CopyName => { copy_selected(mut state, false) },
+        .CopyCrc => { copy_selected(mut state, true) },
+        .HashFolder => {
+            if idle { ask_folder(mut state, .HashFolder) }
+        },
+        .SaveDat => { ask_save(mut state, .SaveDat, "${rom.path_key_name(state.builder.name)}.dat") },
+        .ClearBuilder => {
+            if idle { clear_builder(mut state) }
+        },
+        .Stop => { stop_work(mut state) },
+        .DialogOk => { accept_dialog(mut state) },
+        .DialogApply => {
+            if state.dialog == .Settings { apply_settings(mut state) }
+        },
+        .DialogClose => { close_dialog(mut state) },
+        .StartScan => {
+            if idle && state.dialog == .Scan && state.tab < state.tabs.len() {
+                state.scan_dialog.log = Vec.new()
+                state.scan_dialog.log_cursor = 0
+                state.scan_dialog.show_log = false
+                start_scan(mut state, state.tabs[state.tab].profile, Vec.new())
+            }
+        },
+        .FixFound => { start_fix(mut state) },
+        .ShowLog => { state.scan_dialog.show_log = !state.scan_dialog.show_log },
+        .AddDirectory => {
+            if idle { ask_folder(mut state, .AddDirectory) }
+        },
+        .RemoveDirectory => {
+            if idle { remove_directory(mut state) }
+        },
+        .BrowseBackup => { ask_folder(mut state, .BackupFolder) },
+        .BrowseSevenZip => { state.effects.push(.PickFile { purpose: .SevenZipProgram, title: path_title(.SevenZipProgram), extensions: ["exe"] }) },
+    }
+}
+
+/// Applies typed text at once, using no service. A toolkit whose input callback cannot reach the
+/// system calls this first, so the next frame does not put the old text back, and still sends
+/// `Msg.Edit` afterwards. Returns true when the library has to be saved.
+pub fn type_text(mut state: State, field: FieldId, value: str) -> bool {
+    match field {
+        .Find => {
+            if state.view == .Scanner {
+                state.find_set = value.clone()
+            } else {
+                state.find = value.clone()
+            }
+        },
+        .FolderName => { state.input = value.clone() },
+        .PathText => { state.input = value.clone() },
+        .ProfileDescription => { state.draft_profile.description = value.clone() },
+        .BackupFolder => {
+            if state.dialog == .Settings {
+                state.draft.backup_dir = value.clone()
+            } else {
+                state.library.settings.backup_dir = value.clone()
+                return true
+            }
+        },
+        .SevenZipPath => { state.draft.seven_zip = value.clone() },
+        .DatName => { state.builder.name = value.clone() },
+        .DatDescription => { state.builder.description = value.clone() },
+        .DatCategory => { state.builder.category = value.clone() },
+        .DatVersion => { state.builder.version = value.clone() },
+        .DatAuthor => { state.builder.author = value.clone() },
+        _ => {},
+    }
+    false
+}
+
+priv fn edit_field(mut state: State, field: FieldId, value: str) needs { std.sys.Fs } {
+    if type_text(mut state, field, value) {
+        save_library(mut state)
+    }
+}
+
+priv fn toggle_field(mut state: State, field: FieldId) needs { std.sys.Fs } {
+    let settings: bool = state.dialog == .Settings
+    match field {
+        .ForceMd5 => {
+            if settings {
+                state.draft.force_md5 = !state.draft.force_md5
+            } else {
+                state.library.settings.force_md5 = !state.library.settings.force_md5
+                save_library(mut state)
+            }
+        },
+        .ForceSha1 => {
+            if settings {
+                state.draft.force_sha1 = !state.draft.force_sha1
+            } else {
+                state.library.settings.force_sha1 = !state.library.settings.force_sha1
+                save_library(mut state)
+            }
+        },
+        .CleanSets => { state.draft.clean_sets = !state.draft.clean_sets },
+        .MoveUnknown => { state.draft.move_unknown = !state.draft.move_unknown },
+        .ConfirmRemove => { state.draft.confirm_remove = !state.draft.confirm_remove },
+        .BuildMd5 => { state.builder.md5 = !state.builder.md5 },
+        .BuildSha1 => { state.builder.sha1 = !state.builder.sha1 },
+        _ => {},
+    }
+}
+
+priv fn choose_field(mut state: State, field: FieldId, index: u64) needs { std.sys.Fs } {
+    match field {
+        .FindScope => { state.find_scope = std.num.min(index, 2) },
+        .Filemode => { state.draft_profile.split = index == 1 },
+        .ProfileFolder => {
+            let ids: Vec<u64> = folder_ids(state)
+            if index < ids.len() {
+                state.draft_profile.folder = ids[index]
+            }
+        },
+        .ArchiveFormat => {
+            if state.dialog == .Settings {
+                state.draft.seven_z = index == 1
+            } else {
+                state.library.settings.seven_z = index == 1
+                save_library(mut state)
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn ask_path_here(mut state: State, purpose: Purpose) {
+    let save: bool = purpose == .SaveDat || purpose == .SaveMissingList || purpose == .SaveFixDat
+    state.input = if save { rom.join_path(state.data_dir, state.suggested) } else { "" }
+    state.input_purpose = purpose
+    if state.dialog != .PathInput {
+        state.dialog_below = state.dialog
+    }
+    state.dialog = .PathInput
+}
+
+/// Applies one message from the user interface.
+pub fn update(mut state: State, move msg: Msg) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    match msg {
+        .Run { command } => {
+            run_command(mut state, command)
+            state.menu_table = .None
+        },
+        .RowClick { table, row, toggle, range } => {
+            state.menu_table = .None
+            click_row(mut state, table, row, toggle, range)
+        },
+        .RowOpen { table, row } => {
+            state.menu_table = .None
+            click_row(mut state, table, row, false, false)
+            if table == .Profiles && row < state.rows.len() {
+                open_profiles(mut state, [state.library.profiles[state.rows[row]].id])
+            }
+        },
+        .RowMenu { table, row } => {
+            let already: bool = table == .Profiles && row < state.rows.len() && state.selected.contains(state.library.profiles[state.rows[row]].id)
+            if !already {
+                click_row(mut state, table, row, false, false)
+            }
+            state.menu_table = .Some(table)
+        },
+        .Sort { table, column } => { sort_table(mut state, table, column) },
+        .MoveCursor { table, delta } => {
+            state.menu_table = .None
+            move_cursor(mut state, table, delta)
+        },
+        .PickNode { id } => {
+            state.folder = id
+            state.selected = Vec.new()
+            refresh_profile_rows(mut state)
+        },
+        .PickTab { index } => {
+            if index < state.tabs.len() && !busy(state) {
+                state.tab = index
+                state.scroll_serial += 1
+            }
+        },
+        .ShutTab { index } => {
+            if !busy(state) {
+                close_tab(mut state, index)
+            }
+        },
+        .Edit { field, value } => { edit_field(mut state, field, value) },
+        .Toggle { field } => { toggle_field(mut state, field) },
+        .Choose { field, index } => { choose_field(mut state, field, index) },
+        .PickCategory { index } => { state.settings_category = std.num.min(index, 4) },
+        .PathChosen { purpose, path } => { path_chosen(mut state, purpose, path) },
+        .PickerUnavailable { purpose } => { ask_path_here(mut state, purpose) },
+        .CloseMenu => { state.menu_table = .None },
+        .Tick => { tick(mut state) },
+    }
+}

@@ -1,0 +1,63 @@
+/// DAT format detection and loading.
+namespace rom
+
+/// Converts Latin-1 bytes to UTF-8; old DATs are often not UTF-8.
+pub fn latin1_to_utf8(data: [u8]) -> std.bytes.Bytes {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(data.len() + data.len() / 16)
+    for b in data {
+        if b < 128 {
+            out.push_byte(b)
+        } else {
+            out.push_byte(0xC0 | (b >> 6))
+            out.push_byte(0x80 | (b & 0x3F))
+        }
+    }
+    out
+}
+
+/// Parses DAT bytes in any supported format.
+pub fn parse_dat(data: [u8], mut notes: ImportNotes) -> Dat fails { DatError } {
+    let start: u64 = 0
+    if data.len() >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF {
+        start = 3
+    }
+    while start < data.len() && (data[start] == ' ' || data[start] == '\t' || data[start] == '\r' || data[start] == '\n') {
+        start += 1
+    }
+    if start >= data.len() {
+        fail DatError { message: "The DAT file is empty" }
+    }
+    let body: [u8] = data[start..]
+    let converted: std.bytes.Bytes = std.bytes.Bytes.new()
+    let is_utf8: bool = std.bytes.is_valid_utf8(body)
+    if !is_utf8 {
+        converted = latin1_to_utf8(body)
+    }
+    let is_xml: bool = body[0] == '<'
+    let dat: Dat = if is_utf8 {
+        if is_xml { parse_xml_dat(body, mut notes)? } else { parse_cmp_dat(body, mut notes)? }
+    } else {
+        if is_xml { parse_xml_dat(converted.view_of(), mut notes)? } else { parse_cmp_dat(converted.view_of(), mut notes)? }
+    }
+    if dat.games.is_empty() {
+        fail DatError { message: "No sets with ROMs were found (unsupported DAT format?)" }
+    }
+    dat
+}
+
+/// Reads and parses a DAT file, naming it after the file when the header has no name.
+pub fn load_dat(path: str, mut notes: ImportNotes) -> Dat needs { std.sys.Fs } fails { DatError, std.sys.IoError } {
+    let info: std.sys.Stat = std.sys.Fs.stat(path)?
+    if info.len > 536_870_912 {
+        fail DatError { message: "The DAT file is larger than 512 MB" }
+    }
+    let data: Vec<u8> = std.sys.Fs.read(path)?
+    let dat: Dat = parse_dat(data, mut notes)?
+    if dat.name.is_empty() {
+        dat.name = stem_of(path)
+    }
+    if dat.description.is_empty() {
+        dat.description = dat.name.clone()
+    }
+    dat
+}

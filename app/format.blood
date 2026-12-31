@@ -1,0 +1,84 @@
+/// Text formatting for columns and counters.
+namespace app
+
+/// 1234567 as "1,234,567".
+pub fn group_digits(n: u64) -> str {
+    let digits: str = "$n"
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push_byte(',')
+        }
+        out.push_byte(digits.byte(i))
+    }
+    out.to_str() ?? digits
+}
+
+/// Bytes with two decimals, as in "2.00 MB".
+pub fn format_size(size: u64) -> str {
+    let units: [str; 4] = ["Bytes", "KB", "MB", "GB"]
+    let unit: u64 = 0
+    let divisor: u64 = 1
+    while unit < 3 && size / divisor >= 1024 {
+        divisor *= 1024
+        unit += 1
+    }
+    let whole: u64 = size / divisor
+    let cents: u64 = (size % divisor) * 100 / divisor
+    let pad: str = if cents < 10 { "0" } else { "" }
+    "$whole.$pad$cents ${units[unit]}"
+}
+
+/// Whole percentage, rounded down so that 100 only means everything.
+pub fn percent_of(part: u64, total: u64) -> u64 {
+    if total == 0 {
+        0
+    } else {
+        std.num.min(part, total) * 100 / total
+    }
+}
+
+pub fn four_digits(n: u64) -> str {
+    let s: str = "$n"
+    let out: str = ""
+    for _ in s.len()..4 {
+        out.push("0")
+    }
+    out.push(s)
+    out
+}
+
+/// Case-insensitive substring search.
+pub fn contains_text(haystack: str, needle: str) -> bool {
+    rom.ascii_lower(haystack).contains(rom.ascii_lower(needle))
+}
+
+pub fn text_order(a: str, b: str) -> Ordering {
+    let x: str = rom.ascii_lower(a)
+    let y: str = rom.ascii_lower(b)
+    if x < y {
+        .Less
+    } else if y < x {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+pub fn number_order(a: u64, b: u64) -> Ordering {
+    if a < b {
+        .Less
+    } else if b < a {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+pub fn reversed(o: Ordering) -> Ordering {
+    match o {
+        .Less => .Greater,
+        .Greater => .Less,
+        .Equal => .Equal,
+    }
+}

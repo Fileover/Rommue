@@ -1,0 +1,145 @@
+/// Everything a user interface can send to the application, and what it asks back.
+namespace app
+
+@derive(Copy, Eq)
+pub enum View {
+    Profiles
+    Scanner
+    Builder
+    Statistics
+}
+
+@derive(Copy, Eq)
+pub enum Command {
+    Nothing
+    ShowProfiles
+    ShowScanner
+    ShowBuilder
+    ShowNavigator
+    ShowUpdater
+    ShowStatistics
+    ShowSettings
+    ShowHelp
+    LoadProfiles
+    ImportDat
+    NewFolder
+    ShowProperties
+    RemoveSelected
+    BatchScan
+    FindNext
+    FindPrevious
+    OpenScanner
+    RebuildFromPath
+    SaveMissingList
+    SaveFixDat
+    OpenRomFolder
+    CloseTab
+    ToggleComplete
+    TogglePartial
+    ToggleEmpty
+    ToggleHaveRoms
+    ToggleMissingRoms
+    SendToBuilder
+    CopyName
+    CopyCrc
+    HashFolder
+    SaveDat
+    ClearBuilder
+    Stop
+    DialogOk
+    DialogApply
+    DialogClose
+    StartScan
+    FixFound
+    ShowLog
+    AddDirectory
+    RemoveDirectory
+    BrowseBackup
+    BrowseSevenZip
+}
+
+@derive(Copy, Eq)
+pub enum TableId {
+    Profiles
+    Sets
+    Roms
+    BuilderSets
+    BuilderRoms
+    Log
+    Directories
+    Statistics
+}
+
+@derive(Copy, Eq)
+pub enum FieldId {
+    Find
+    FindScope
+    ProfileDescription
+    ProfileFolder
+    Filemode
+    DatFile
+    FolderName
+    PathText
+    ForceMd5
+    ForceSha1
+    ArchiveFormat
+    BackupFolder
+    SevenZipPath
+    CleanSets
+    MoveUnknown
+    ConfirmRemove
+    Language
+    DataFolder
+    DetectedSevenZip
+    DatName
+    DatDescription
+    DatCategory
+    DatVersion
+    DatAuthor
+    BuildMd5
+    BuildSha1
+}
+
+/// Why a path was asked for.
+@derive(Copy, Eq)
+pub enum Purpose {
+    ImportDat
+    AddDirectory
+    RebuildSource
+    BackupFolder
+    SevenZipProgram
+    HashFolder
+    SaveDat
+    SaveMissingList
+    SaveFixDat
+}
+
+pub enum Msg {
+    Run { command: Command },
+    RowClick { table: TableId, row: u64, toggle: bool, range: bool },
+    RowOpen { table: TableId, row: u64 },
+    RowMenu { table: TableId, row: u64 },
+    Sort { table: TableId, column: u64 },
+    MoveCursor { table: TableId, delta: i64 },
+    PickNode { id: u64 },
+    PickTab { index: u64 },
+    ShutTab { index: u64 },
+    Edit { field: FieldId, value: str },
+    Toggle { field: FieldId },
+    Choose { field: FieldId, index: u64 },
+    PickCategory { index: u64 },
+    PathChosen { purpose: Purpose, path: str },
+    /// The toolkit has no native file dialog here: ask for the path inside the application.
+    PickerUnavailable { purpose: Purpose },
+    CloseMenu,
+    Tick,
+}
+
+/// Requests only the user interface can carry out.
+pub enum Effect {
+    PickFile { purpose: Purpose, title: str, extensions: Vec<str> },
+    PickFolder { purpose: Purpose, title: str },
+    PickSavePath { purpose: Purpose, title: str, suggested: str },
+    CopyText { text: str },
+    OpenFolder { path: str },
+}

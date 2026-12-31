@@ -1,0 +1,190 @@
+/// Classic clrmamepro DAT parsing (`game ( name x rom ( name a size 1 crc 2 ) )`).
+namespace rom
+
+@derive(Copy, Eq)
+priv enum CmpKind {
+    Open
+    Close
+    Word
+    End
+}
+
+priv struct CmpLexer {
+    at: u64 = 0
+    word: str = ""
+}
+
+priv fn next_token(data: [u8], mut lx: CmpLexer) -> CmpKind {
+    while lx.at < data.len() {
+        let c: u8 = data[lx.at]
+        if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+            lx.at += 1
+        } else {
+            break
+        }
+    }
+    if lx.at >= data.len() {
+        return .End
+    }
+    let c: u8 = data[lx.at]
+    if c == '(' {
+        lx.at += 1
+        return .Open
+    }
+    if c == ')' {
+        lx.at += 1
+        return .Close
+    }
+    let start: u64 = lx.at
+    let end: u64 = lx.at
+    if c == '"' {
+        start = lx.at + 1
+        end = start
+        while end < data.len() && data[end] != '"' && data[end] != '\n' {
+            end += 1
+        }
+        lx.at = std.num.min(end + 1, data.len())
+    } else {
+        while end < data.len() {
+            let d: u8 = data[end]
+            if d == ' ' || d == '\t' || d == '\r' || d == '\n' {
+                break
+            }
+            end += 1
+        }
+        lx.at = end
+    }
+    lx.word = std.bytes.to_str(data[start..end]) ?? ""
+    .Word
+}
+
+/// Reads a `( key value ... )` block whose "(" is already consumed. Nested blocks named `rom`
+/// are collected into the game; other nested blocks are skipped.
+priv fn read_block(data: [u8], mut lx: CmpLexer, mut fields: Map<str, str>, mut nested: Vec<Map<str, str>>, mut disks: u64) fails { DatError } {
+    while true {
+        let kind: CmpKind = next_token(data, mut lx)
+        match kind {
+            .Close => { return },
+            .End => { fail DatError { message: "Unterminated block in DAT" } },
+            .Open => { skip_block(data, mut lx)? },
+            .Word => {
+                let key: str = ascii_lower(lx.word)
+                let value: CmpKind = next_token(data, mut lx)
+                match value {
+                    .Word => { fields.insert(move key, lx.word.clone()) },
+                    .Open => {
+                        if key == "rom" {
+                            let rom: Map<str, str> = read_flat_block(data, mut lx)?
+                            nested.push(move rom)
+                        } else {
+                            if key == "disk" {
+                                disks += 1
+                            }
+                            skip_block(data, mut lx)?
+                        }
+                    },
+                    .Close => { return },
+                    .End => { fail DatError { message: "Unterminated block in DAT" } },
+                }
+            },
+        }
+    }
+}
+
+priv fn read_flat_block(data: [u8], mut lx: CmpLexer) -> Map<str, str> fails { DatError } {
+    let fields: Map<str, str> = Map.new()
+    while true {
+        let kind: CmpKind = next_token(data, mut lx)
+        match kind {
+            .Close => { break },
+            .End => { fail DatError { message: "Unterminated rom entry in DAT" } },
+            .Open => { skip_block(data, mut lx)? },
+            .Word => {
+                let key: str = ascii_lower(lx.word)
+                // "nodump" and "baddump" can appear as bare flags.
+                if key == "nodump" || key == "baddump" {
+                    fields.insert("flags", move key)
+                } else {
+                    let value: CmpKind = next_token(data, mut lx)
+                    match value {
+                        .Word => { fields.insert(move key, lx.word.clone()) },
+                        .Close => { break },
+                        .Open => { skip_block(data, mut lx)? },
+                        .End => { fail DatError { message: "Unterminated rom entry in DAT" } },
+                    }
+                }
+            },
+        }
+    }
+    fields
+}
+
+priv fn skip_block(data: [u8], mut lx: CmpLexer) fails { DatError } {
+    let depth: u64 = 1
+    while depth > 0 {
+        let kind: CmpKind = next_token(data, mut lx)
+        match kind {
+            .Open => { depth += 1 },
+            .Close => { depth -= 1 },
+            .End => { fail DatError { message: "Unterminated block in DAT" } },
+            .Word => {},
+        }
+    }
+}
+
+priv fn field_of(fields: Map<str, str>, key: str) -> str {
+    fields.lookup(key) ?? ""
+}
+
+/// Parses a clrmamepro DAT already encoded as UTF-8.
+pub fn parse_cmp_dat(data: [u8], mut notes: ImportNotes) -> Dat fails { DatError } {
+    let dat: Dat = Dat {}
+    let lx: CmpLexer = CmpLexer {}
+    while true {
+        let kind: CmpKind = next_token(data, mut lx)
+        if kind == .End {
+            break
+        }
+        if kind != .Word {
+            fail DatError { message: "Unrecognized DAT structure" }
+        }
+        let block: str = ascii_lower(lx.word)
+        let open: CmpKind = next_token(data, mut lx)
+        if open != .Open {
+            fail DatError { message: "Unrecognized DAT structure near '$block'" }
+        }
+        let fields: Map<str, str> = Map.new()
+        let roms: Vec<Map<str, str>> = Vec.new()
+        read_block(data, mut lx, mut fields, mut roms, mut notes.disks)?
+        if block == "clrmamepro" || block == "emulator" {
+            dat.name = field_of(fields, "name")
+            dat.description = field_of(fields, "description")
+            dat.version = field_of(fields, "version")
+            dat.author = field_of(fields, "author")
+            dat.category = field_of(fields, "category")
+        } else if block == "game" || block == "resource" || block == "machine" {
+            let game: Game = Game {
+                name: field_of(fields, "name"),
+                description: field_of(fields, "description"),
+                clone_of: field_of(fields, "cloneof"),
+                rom_of: field_of(fields, "romof"),
+                is_bios: block == "resource",
+            }
+            let seen: Set<str> = Set.new()
+            for r in roms {
+                push_rom(mut game, mut seen, mut notes, field_of(r, "name"), field_of(r, "size"), field_of(r, "crc"), field_of(r, "md5"), field_of(r, "sha1"), field_of(r, "merge"), field_of(r, "flags"))
+            }
+            if !game.roms.is_empty() {
+                if safe_set_name(game.name) {
+                    if game.description.is_empty() {
+                        game.description = game.name.clone()
+                    }
+                    dat.games.push(move game)
+                } else {
+                    notes.unsafe_names += 1
+                }
+            }
+        }
+    }
+    dat
+}

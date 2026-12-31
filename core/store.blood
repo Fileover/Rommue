@@ -1,0 +1,151 @@
+/// The library on disk: settings, the folder tree and one file per profile.
+namespace rom
+
+@derive(std.Json)
+pub struct Settings {
+    /// Path of 7z.exe; "" looks for it in the usual places.
+    pub seven_zip: str = ""
+    /// "" means the "backup" folder inside the data folder.
+    pub backup_dir: str = ""
+    pub seven_z: bool = true
+    pub clean_sets: bool = true
+    pub move_unknown: bool = false
+    pub force_md5: bool = false
+    pub force_sha1: bool = false
+    pub confirm_remove: bool = true
+}
+
+/// A folder of the profile tree. The root ("< DEFAULT >") has id 0.
+@derive(std.Json)
+pub struct Folder {
+    pub id: u64
+    pub parent: u64 = 0
+    pub name: str
+}
+
+/// What the profile list shows without loading the DAT.
+@derive(std.Json)
+pub struct ProfileInfo {
+    pub id: u64
+    pub name: str = ""
+    pub description: str = ""
+    pub version: str = ""
+    pub folder: u64 = 0
+    pub split: bool = false
+    pub dat_path: str = ""
+    pub dirs: Vec<str> = Vec.new()
+    pub added: str = ""
+    pub last_scan: str = ""
+    pub have_sets: u64 = 0
+    pub total_sets: u64 = 0
+    pub have_roms: u64 = 0
+    pub fixable_roms: u64 = 0
+    pub total_roms: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Library {
+    pub settings: Settings = Settings {}
+    pub folders: Vec<Folder> = Vec.new()
+    pub profiles: Vec<ProfileInfo> = Vec.new()
+    pub next_id: u64 = 1
+}
+
+@derive(std.Json)
+pub struct ProfileData {
+    pub dat: Dat = Dat {}
+    /// One string per set, one mark per ROM (see `marks_of`).
+    pub marks: Vec<str> = Vec.new()
+}
+
+pub struct StoreError {
+    pub message: str
+}
+
+priv fn library_path(data_dir: str) -> str {
+    join_path(data_dir, "library.json")
+}
+
+priv fn profile_path(data_dir: str, id: u64) -> str {
+    join_path(join_path(data_dir, "profiles"), "$id.json")
+}
+
+pub fn load_library(data_dir: str) -> Library needs { std.sys.Fs } fails { std.sys.IoError, StoreError } {
+    let path: str = library_path(data_dir)
+    if !std.sys.Fs.exists(path)? {
+        return Library {}
+    }
+    let bytes: Vec<u8> = std.sys.Fs.read(path)?
+    let library: Library = Library {}
+    try {
+        library = std.json.decode<Library>(std.bytes.to_str(bytes) ?? "")?
+    } catch {
+        e => { fail StoreError { message: "$path is damaged: $e" } },
+    }
+    library
+}
+
+pub fn save_library(data_dir: str, library: Library) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(data_dir)?
+    let text: str = std.json.encode(library)
+    std.sys.Fs.write_atomic(library_path(data_dir), std.bytes.of_str(text))?
+}
+
+pub fn load_profile(data_dir: str, id: u64) -> ProfileData needs { std.sys.Fs } fails { std.sys.IoError, StoreError } {
+    let path: str = profile_path(data_dir, id)
+    let bytes: Vec<u8> = std.sys.Fs.read(path)?
+    let data: ProfileData = ProfileData {}
+    try {
+        data = std.json.decode<ProfileData>(std.bytes.to_str(bytes) ?? "")?
+    } catch {
+        e => { fail StoreError { message: "$path is damaged: $e" } },
+    }
+    data
+}
+
+pub fn save_profile(data_dir: str, id: u64, data: ProfileData) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(join_path(data_dir, "profiles"))?
+    let text: str = std.json.encode(data)
+    std.sys.Fs.write_atomic(profile_path(data_dir, id), std.bytes.of_str(text))?
+}
+
+pub fn delete_profile(data_dir: str, id: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path: str = profile_path(data_dir, id)
+    if std.sys.Fs.exists(path)? {
+        std.sys.Fs.remove(path)?
+    }
+}
+
+/// `--data`, then ROMMUE_DATA, then a "rommue-data" folder in the current directory (portable
+/// mode), then the user's application data folder.
+pub fn resolve_data_dir(argument: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if !argument.is_empty() {
+        return argument.clone()
+    }
+    if std.sys.Env.var("ROMMUE_DATA") is .Some(dir) {
+        if !dir.is_empty() {
+            return dir.clone()
+        }
+    }
+    if (std.sys.Fs.exists("rommue-data") ?? false) {
+        return "rommue-data"
+    }
+    if std.sys.Env.var("APPDATA") is .Some(dir) {
+        return join_path(dir, "Rommue")
+    }
+    if std.sys.Env.var("HOME") is .Some(dir) {
+        return join_path(dir, ".local/share/rommue")
+    }
+    "rommue-data"
+}
+
+/// The local date and time, for the "Added" and "Last Scan" columns.
+pub fn now_text() -> str needs { std.sys.Clock } {
+    let now: std.time.Timestamp = std.sys.Clock.wall()
+    try {
+        let local: std.time.DateTime = std.time.local(now)?
+        std.time.format_civil(local, "%Y-%m-%d %H:%M")
+    } catch {
+        _ => std.time.format_civil(std.time.utc(now), "%Y-%m-%d %H:%M UTC"),
+    }
+}

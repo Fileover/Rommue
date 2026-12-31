@@ -1,0 +1,69 @@
+/// The Statistics view: global completion across the profiles.
+namespace app
+
+pub fn statistics_row(state: State, row: u64) -> Row {
+    if row >= state.library.profiles.len() {
+        return Row { cells: Vec.new() }
+    }
+    build_statistics_row(state.library.profiles[row])
+}
+
+priv fn build_statistics_row(p: rom.ProfileInfo) -> Row {
+    Row {
+        icon: profile_face(p),
+        cells: [
+            p.description.clone(),
+            group_digits(p.total_sets),
+            group_digits(p.total_sets - std.num.min(p.have_sets, p.total_sets)),
+            group_digits(p.total_roms),
+            group_digits(p.total_roms - std.num.min(p.have_roms, p.total_roms)),
+            "${percent_of(p.have_roms, p.total_roms)}%",
+        ],
+    }
+}
+
+pub fn statistics_screen(state: State, mut screen: Screen) {
+    let sets: u64 = 0
+    let have_sets: u64 = 0
+    let roms: u64 = 0
+    let have_roms: u64 = 0
+    for p in state.library.profiles {
+        sets += p.total_sets
+        have_sets += std.num.min(p.have_sets, p.total_sets)
+        roms += p.total_roms
+        have_roms += std.num.min(p.have_roms, p.total_roms)
+    }
+    let count: u64 = state.library.profiles.len()
+    screen.panels = [
+        .Heading { text: "Check your global completion status" },
+        .Text {
+            lines: [
+                "Profiles: ${group_digits(count)}",
+                "Total sets: ${group_digits(sets)}     Missing sets: ${group_digits(sets - have_sets)}",
+                "Total ROMs: ${group_digits(roms)}     Missing ROMs: ${group_digits(roms - have_roms)}",
+            ],
+        },
+        .Bars {
+            bars: [
+                Bar { label: "By sets", text: "${percent_of(have_sets, sets)}%", percent: percent_of(have_sets, sets) },
+                Bar { label: "By ROMs", text: "${percent_of(have_roms, roms)}%", percent: percent_of(have_roms, roms) },
+            ],
+        },
+        .Grid {
+            table: Table {
+                id: .Statistics,
+                columns: [
+                    Column { title: "Profile", width: 420 },
+                    Column { title: "Total sets", width: 100, align: .Right },
+                    Column { title: "Missing sets", width: 110, align: .Right },
+                    Column { title: "Total ROMs", width: 100, align: .Right },
+                    Column { title: "Missing ROMs", width: 120, align: .Right },
+                    Column { title: "Complete", width: 90, align: .Right },
+                ],
+                rows: count,
+            },
+            weight: 1,
+            height: 0,
+        },
+    ]
+}

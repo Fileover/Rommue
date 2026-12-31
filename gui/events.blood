@@ -1,0 +1,208 @@
+/// State that only the window needs (scroll positions, focus, menu position) and the messages
+/// the toolkit delivers.
+namespace gui
+
+pub enum Event {
+    App(app.Msg),
+    Press { table: app.TableId, row: u64, right: bool, open: bool, toggle: bool, range: bool, x: f32, y: f32 },
+    Wheel { table: app.TableId, dy: f32 },
+    Drag { table: app.TableId, ratio: f32 },
+    /// Arrow keys on the focused grid.
+    Step { delta: i64 },
+    /// Page Up and Page Down.
+    Page { direction: i64 },
+    /// Enter.
+    Activate,
+    /// Escape.
+    Dismiss,
+}
+
+pub const TABLES: u64 = 8
+
+pub fn table_index(table: app.TableId) -> u64 {
+    match table {
+        .Profiles => 0,
+        .Sets => 1,
+        .Roms => 2,
+        .BuilderSets => 3,
+        .BuilderRoms => 4,
+        .Log => 5,
+        .Directories => 6,
+        .Statistics => 7,
+    }
+}
+
+pub struct Gui {
+    pub core: app.State,
+    /// First visible row of each grid.
+    pub first: Vec<u64>,
+    /// Cursor position already scrolled into view.
+    pub seen: Vec<u64>,
+    pub wheel_rest: f32 = 0.0,
+    pub focus: app.TableId = .Profiles,
+    pub menu_x: f32 = 0.0,
+    pub menu_y: f32 = 0.0,
+    pub width: f32 = 1280.0,
+    pub height: f32 = 760.0,
+    /// Events received by the toolkit callback, handled by the main loop.
+    pub queue: Vec<Event>,
+}
+
+pub fn new_gui(move core: app.State) -> Gui {
+    let first: Vec<u64> = Vec.new()
+    let seen: Vec<u64> = Vec.new()
+    for _ in 0..TABLES {
+        first.push(0)
+        seen.push(std.u64.MAX)
+    }
+    Gui { core: move core, first: move first, seen: move seen, queue: Vec.new() }
+}
+
+priv fn last_first(slot: Slot) -> u64 {
+    if slot.rows > slot.visible { slot.rows - slot.visible } else { 0 }
+}
+
+priv fn slot_of(g: Gui, table: app.TableId) -> Option<Slot> {
+    for slot in grid_slots(app.screen(g.core), g.width, g.height) {
+        if slot.table == table {
+            return .Some(slot)
+        }
+    }
+    .None
+}
+
+/// Scrolls each grid whose cursor moved so the cursor is visible again.
+pub fn follow(mut g: Gui) {
+    for slot in grid_slots(app.screen(g.core), g.width, g.height) {
+        let i: u64 = table_index(slot.table)
+        let first: u64 = std.num.min(g.first[i], last_first(slot))
+        if slot.cursor is .Some(cursor) {
+            let mark: u64 = slot.serial * 1_000_003 + cursor
+            if g.seen[i] != mark {
+                g.seen[i] = mark
+                if cursor < first {
+                    first = cursor
+                } else if cursor >= first + slot.visible {
+                    first = cursor + 1 - slot.visible
+                }
+            }
+        }
+        g.first[i] = first
+    }
+}
+
+priv fn scroll_by(mut g: Gui, table: app.TableId, dy: f32) {
+    let i: u64 = table_index(table)
+    let rows: f32 = g.wheel_rest + dy / WHEEL_ROW
+    let whole: i64 = rows.to_i64()
+    g.wheel_rest = rows - whole.to_f32()
+    if slot_of(g, table) is .Some(slot) {
+        let first: u64 = std.num.min(g.first[i], last_first(slot))
+        g.first[i] = if whole < 0 {
+            let back: u64 = (0 - whole).to_u64()
+            if back > first { 0 } else { first - back }
+        } else {
+            std.num.min(first + whole.to_u64(), last_first(slot))
+        }
+    }
+}
+
+priv fn scroll_to(mut g: Gui, table: app.TableId, ratio: f32) {
+    if slot_of(g, table) is .Some(slot) {
+        let clamped: f32 = std.num.min(std.num.max(ratio, 0.0), 1.0)
+        let target: u64 = (clamped * last_first(slot).to_f32() + 0.5).to_u64()
+        g.first[table_index(table)] = std.num.min(target, last_first(slot))
+    }
+}
+
+/// The grid the keyboard talks to: the last one clicked, else the first on screen.
+priv fn keyboard_slot(g: Gui) -> Option<Slot> {
+    if slot_of(g, g.focus) is .Some(slot) {
+        return .Some(slot)
+    }
+    for slot in grid_slots(app.screen(g.core), g.width, g.height) {
+        return .Some(slot)
+    }
+    .None
+}
+
+priv fn activate(mut g: Gui) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let screen: app.Screen = app.screen(g.core)
+    if screen.dialog is .Some(dialog) {
+        for button in dialog.buttons {
+            if button.command == .DialogOk && button.enabled {
+                app.update(mut g.core, app.Msg.Run { command: .DialogOk })
+                return
+            }
+        }
+        return
+    }
+    if keyboard_slot(g) is .Some(slot) {
+        if slot.cursor is .Some(row) {
+            app.update(mut g.core, app.Msg.RowOpen { table: slot.table, row })
+        }
+    }
+}
+
+/// The toolkit callback cannot use system services, so it only records what happened. Typed text
+/// is applied right away: a frame drawn with the old value would undo it.
+pub fn receive(mut g: Gui, move event: Event) {
+    if event is .App(msg) {
+        if msg is .Edit { field, value } {
+            let _ = app.type_text(mut g.core, field, value)
+        }
+    }
+    g.queue.push(move event)
+}
+
+/// Handles everything `receive` recorded, in order. True when there was anything.
+pub fn drain(mut g: Gui) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    if g.queue.is_empty() {
+        return false
+    }
+    let pending: Vec<Event> = std.mem.replace(mut g.queue, Vec.new())
+    for event in pending {
+        handle(mut g, event.clone())
+    }
+    true
+}
+
+priv fn handle(mut g: Gui, move event: Event) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    match event {
+        .App(msg) => { app.update(mut g.core, move msg) },
+        .Press { table, row, right, open, toggle, range, x, y } => {
+            g.focus = table
+            if right {
+                g.menu_x = x
+                g.menu_y = y
+                app.update(mut g.core, app.Msg.RowMenu { table, row })
+            } else if open {
+                app.update(mut g.core, app.Msg.RowOpen { table, row })
+            } else {
+                app.update(mut g.core, app.Msg.RowClick { table, row, toggle, range })
+            }
+        },
+        .Wheel { table, dy } => { scroll_by(mut g, table, dy) },
+        .Drag { table, ratio } => { scroll_to(mut g, table, ratio) },
+        .Step { delta } => {
+            if keyboard_slot(g) is .Some(slot) {
+                app.update(mut g.core, app.Msg.MoveCursor { table: slot.table, delta })
+            }
+        },
+        .Page { direction } => {
+            if keyboard_slot(g) is .Some(slot) {
+                app.update(mut g.core, app.Msg.MoveCursor { table: slot.table, delta: direction * slot.visible.to_i64() })
+            }
+        },
+        .Activate => { activate(mut g) },
+        .Dismiss => {
+            let screen: app.Screen = app.screen(g.core)
+            if !screen.menu.is_empty() {
+                app.update(mut g.core, app.Msg.CloseMenu)
+            } else if screen.dialog.is_some() {
+                app.update(mut g.core, app.Msg.Run { command: .DialogClose })
+            }
+        },
+    }
+    follow(mut g)
+}

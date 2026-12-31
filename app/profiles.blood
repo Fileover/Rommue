@@ -1,0 +1,423 @@
+/// The Profiles view: folder tree, profile list and profile management.
+namespace app
+
+pub fn profile_face(p: rom.ProfileInfo) -> Icon {
+    if p.last_scan.is_empty() {
+        .FaceGray
+    } else if p.total_roms > 0 && p.have_roms >= p.total_roms {
+        .FaceGreen
+    } else if p.have_roms > 0 || p.fixable_roms > 0 {
+        .FaceYellow
+    } else {
+        .FaceRed
+    }
+}
+
+priv fn folder_contains(state: State, folder: u64, candidate: u64) -> bool {
+    let at: u64 = candidate
+    for _ in 0..=state.library.folders.len() {
+        if at == folder {
+            return true
+        }
+        let parent: u64 = 0
+        let found: bool = false
+        for f in state.library.folders {
+            if f.id == at {
+                parent = f.parent
+                found = true
+                break
+            }
+        }
+        if !found || parent == 0 {
+            return false
+        }
+        at = parent
+    }
+    false
+}
+
+priv fn info_order(x: rom.ProfileInfo, y: rom.ProfileInfo, column: u64) -> Ordering {
+    if column == 1 {
+        text_order(x.version, y.version)
+    } else if column == 2 {
+        number_order(x.have_sets, y.have_sets)
+    } else if column == 3 {
+        number_order(x.have_roms, y.have_roms)
+    } else if column == 4 {
+        number_order(if x.split { 1 } else { 0 }, if y.split { 1 } else { 0 })
+    } else if column == 6 {
+        text_order(x.added, y.added)
+    } else if column == 7 {
+        text_order(x.last_scan, y.last_scan)
+    } else if column == 8 {
+        text_order(x.name, y.name)
+    } else {
+        text_order(x.description, y.description)
+    }
+}
+
+/// Recomputes which profiles are listed, keeping the cursor on the same profile.
+pub fn refresh_profile_rows(mut state: State) {
+    let current: u64 = if state.cursor < state.rows.len() && state.rows[state.cursor] < state.library.profiles.len() {
+        state.library.profiles[state.rows[state.cursor]].id
+    } else {
+        0
+    }
+    let rows: Vec<u64> = Vec.new()
+    for i in 0..state.library.profiles.len() {
+        let folder: u64 = state.library.profiles[i].folder
+        let shown: bool = state.folder == ALL_FOLDERS || (state.folder == 0 && folder == 0) || (state.folder != 0 && folder_contains(state, state.folder, folder))
+        if shown {
+            rows.push(i)
+        }
+    }
+    let column: u64 = state.sort_column ?? 0
+    rows.sort_by({ a, b =>
+        let order: Ordering = info_order(state.library.profiles[a], state.library.profiles[b], column)
+        if state.sort_descending { reversed(order) } else { order }
+    })
+    state.rows = move rows
+    state.cursor = 0
+    for r in 0..state.rows.len() {
+        if state.library.profiles[state.rows[r]].id == current {
+            state.cursor = r
+        }
+    }
+    let kept: Vec<u64> = Vec.new()
+    for id in state.selected {
+        for i in state.rows {
+            if state.library.profiles[i].id == id {
+                kept.push(id)
+                break
+            }
+        }
+    }
+    state.selected = move kept
+}
+
+/// The profiles a command applies to: the selection, else the row under the cursor.
+pub fn chosen_profiles(state: State) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    for i in state.rows {
+        if state.selected.contains(state.library.profiles[i].id) {
+            out.push(state.library.profiles[i].id)
+        }
+    }
+    out
+}
+
+pub fn move_profile_cursor(mut state: State, row: u64) {
+    if state.rows.is_empty() {
+        return
+    }
+    state.cursor = std.num.min(row, state.rows.len() - 1)
+    state.scroll_serial += 1
+    state.selected = [state.library.profiles[state.rows[state.cursor]].id]
+}
+
+pub fn click_profile(mut state: State, row: u64, toggle: bool, range: bool) {
+    if row >= state.rows.len() {
+        return
+    }
+    let id: u64 = state.library.profiles[state.rows[row]].id
+    if range && state.cursor < state.rows.len() {
+        let from: u64 = std.num.min(row, state.cursor)
+        let to: u64 = std.num.max(row, state.cursor)
+        state.selected = Vec.new()
+        for r in from..=to {
+            state.selected.push(state.library.profiles[state.rows[r]].id)
+        }
+        return
+    }
+    state.cursor = row
+    if toggle {
+        if state.selected.contains(id) {
+            let kept: Vec<u64> = Vec.new()
+            for other in state.selected {
+                if other != id {
+                    kept.push(other)
+                }
+            }
+            state.selected = move kept
+        } else {
+            state.selected.push(id)
+        }
+    } else {
+        state.selected = [id]
+    }
+}
+
+/// Jumps to the next profile whose description contains the search text.
+pub fn find_profile(mut state: State, forward: bool) {
+    let n: u64 = state.rows.len()
+    if n == 0 || state.find.is_empty() {
+        return
+    }
+    for step in 1..=n {
+        let row: u64 = if forward { (state.cursor + step) % n } else { (state.cursor + n - step % n) % n }
+        if contains_text(state.library.profiles[state.rows[row]].description, state.find) {
+            move_profile_cursor(mut state, row)
+            return
+        }
+    }
+    state.status = "Not found: ${state.find}"
+}
+
+pub fn import_dat(mut state: State, path: str) needs { std.sys.Fs, std.sys.Clock } {
+    try {
+        let notes: rom.ImportNotes = rom.ImportNotes {}
+        let dat: rom.Dat = rom.load_dat(path, mut notes)?
+        let id: u64 = state.library.next_id
+        let info: rom.ProfileInfo = rom.ProfileInfo {
+            id,
+            name: dat.name.clone(),
+            description: dat.description.clone(),
+            version: dat.version.clone(),
+            folder: if state.folder == ALL_FOLDERS { 0 } else { state.folder },
+            dat_path: path.clone(),
+            added: rom.now_text(),
+            total_sets: dat.games.len(),
+            total_roms: dat.rom_count(),
+        }
+        rom.save_profile(state.data_dir, id, rom.ProfileData { dat: move dat })?
+        state.library.next_id = id + 1
+        state.library.profiles.push(move info)
+        save_library(mut state)
+        refresh_profile_rows(mut state)
+        for r in 0..state.rows.len() {
+            if state.library.profiles[state.rows[r]].id == id {
+                move_profile_cursor(mut state, r)
+            }
+        }
+        state.status = "Imported ${rom.base_name(path)}"
+        let lines: Vec<str> = Vec.new()
+        if notes.unsafe_names > 0 {
+            lines.push("${notes.unsafe_names} entries skipped: names that are not safe file names.")
+        }
+        if notes.disks > 0 {
+            lines.push("${notes.disks} disk (CHD) entries skipped: not supported.")
+        }
+        if notes.duplicates > 0 {
+            lines.push("${notes.duplicates} duplicate entries skipped.")
+        }
+        if !lines.is_empty() {
+            show_message(mut state, "DAT imported", move lines)
+        }
+    } catch {
+        rom.DatError { message } => { show_message(mut state, "Could not import the DAT", [rom.base_name(path), message]) },
+        std.sys.IoError { path: failed, kind } => { report_io(mut state, "Could not import the DAT", failed, kind) },
+    }
+}
+
+pub fn remove_profiles(mut state: State) needs { std.sys.Fs } {
+    let ids: Vec<u64> = chosen_profiles(state)
+    if ids.is_empty() {
+        remove_folder(mut state)
+        return
+    }
+    for id in ids {
+        if tab_index(state, id) is .Some(t) {
+            close_tab(mut state, t)
+        }
+        if profile_index(state, id) is .Some(i) {
+            let _ = state.library.profiles.remove(i) catch { _ => rom.ProfileInfo { id: 0 } }
+        }
+        try {
+            rom.delete_profile(state.data_dir, id)?
+        } catch {
+            std.sys.IoError { path, kind } => { report_io(mut state, "Could not remove the profile", path, kind) },
+        }
+    }
+    state.selected = Vec.new()
+    state.rows = Vec.new()
+    refresh_profile_rows(mut state)
+    save_library(mut state)
+}
+
+/// Removes the selected folder; its profiles and subfolders move up.
+priv fn remove_folder(mut state: State) needs { std.sys.Fs } {
+    let id: u64 = state.folder
+    if id == ALL_FOLDERS || id == 0 {
+        return
+    }
+    let parent: u64 = 0
+    let at: Option<u64> = .None
+    for i in 0..state.library.folders.len() {
+        if state.library.folders[i].id == id {
+            parent = state.library.folders[i].parent
+            at = .Some(i)
+        }
+    }
+    let .Some(found) = at else { return }
+    for f in mut state.library.folders {
+        if f.parent == id {
+            f.parent = parent
+        }
+    }
+    for p in mut state.library.profiles {
+        if p.folder == id {
+            p.folder = parent
+        }
+    }
+    let _ = state.library.folders.remove(found) catch { _ => rom.Folder { id: 0, name: "" } }
+    state.folder = ALL_FOLDERS
+    refresh_profile_rows(mut state)
+    save_library(mut state)
+}
+
+pub fn add_folder(mut state: State, name: str) needs { std.sys.Fs } {
+    let clean: str = name.trim().clone()
+    if clean.is_empty() {
+        return
+    }
+    let id: u64 = state.library.next_id
+    state.library.next_id = id + 1
+    let parent: u64 = if state.folder == ALL_FOLDERS { 0 } else { state.folder }
+    state.library.folders.push(rom.Folder { id, parent, name: move clean })
+    state.folder = id
+    refresh_profile_rows(mut state)
+    save_library(mut state)
+}
+
+/// Folders in tree order with their depth.
+pub fn folder_tree(state: State) -> Vec<TreeNode> {
+    let out: Vec<TreeNode> = [
+        TreeNode { id: ALL_FOLDERS, label: "< ALL >", selected: state.folder == ALL_FOLDERS },
+        TreeNode { id: 0, label: "< DEFAULT >", selected: state.folder == 0 },
+    ]
+    append_children(state, 0, 0, mut out)
+    out
+}
+
+priv fn append_children(state: State, parent: u64, depth: u64, mut out: Vec<TreeNode>) {
+    if depth > 16 {
+        return
+    }
+    for f in state.library.folders {
+        if f.parent == parent {
+            out.push(TreeNode { id: f.id, label: f.name.clone(), depth, selected: state.folder == f.id })
+            append_children(state, f.id, depth + 1, mut out)
+        }
+    }
+}
+
+priv fn is_shared(state: State, p: u64) -> bool {
+    for i in 0..state.library.profiles.len() {
+        if i == p {
+            continue
+        }
+        for a in state.library.profiles[i].dirs {
+            for b in state.library.profiles[p].dirs {
+                if rom.same_path(a, b) {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn profile_row(state: State, row: u64) -> Row {
+    if row >= state.rows.len() {
+        return Row { cells: Vec.new() }
+    }
+    let i: u64 = state.rows[row]
+    build_profile_row(state, i, state.library.profiles[i])
+}
+
+priv fn build_profile_row(state: State, i: u64, p: rom.ProfileInfo) -> Row {
+    let scanned: bool = !p.last_scan.is_empty()
+    Row {
+        icon: profile_face(p),
+        cells: [
+            p.description.clone(),
+            p.version.clone(),
+            if scanned { "${group_digits(p.have_sets)}/${group_digits(p.total_sets)}" } else { "-/${group_digits(p.total_sets)}" },
+            if scanned { "${group_digits(p.have_roms)}/${group_digits(p.total_roms)}" } else { "-/${group_digits(p.total_roms)}" },
+            if p.split { "Split" } else { "Not split" },
+            if is_shared(state, i) { "Yes" } else { "" },
+            p.added.clone(),
+            p.last_scan.clone(),
+            p.name.clone(),
+            "${p.dirs.len()} folder(s)",
+        ],
+        selected: state.selected.contains(p.id),
+    }
+}
+
+priv fn profile_columns() -> Vec<Column> {
+    [
+        Column { title: "Description", width: 340 },
+        Column { title: "Version", width: 90 },
+        Column { title: "Have Sets", width: 80, align: .Right },
+        Column { title: "Have ROMs", width: 90, align: .Right },
+        Column { title: "Filemode", width: 74 },
+        Column { title: "Shared", width: 52 },
+        Column { title: "Added", width: 118 },
+        Column { title: "Last Scan", width: 118 },
+        Column { title: "Name", width: 150 },
+        Column { title: "Path", width: 100 },
+    ]
+}
+
+pub fn profile_counters(state: State) -> Panel {
+    let green: u64 = 0
+    let yellow: u64 = 0
+    let red: u64 = 0
+    let gray: u64 = 0
+    let shared: u64 = 0
+    for i in state.rows {
+        match profile_face(state.library.profiles[i]) {
+            .FaceGreen => { green += 1 },
+            .FaceYellow => { yellow += 1 },
+            .FaceRed => { red += 1 },
+            _ => { gray += 1 },
+        }
+        if is_shared(state, i) {
+            shared += 1
+        }
+    }
+    .Counters {
+        items: [
+            Counter { icon: .FaceGreen, text: four_digits(green) },
+            Counter { icon: .FaceYellow, text: four_digits(yellow) },
+            Counter { icon: .FaceRed, text: four_digits(red) },
+            Counter { icon: .FaceGray, text: four_digits(gray) },
+        ],
+        notes: [
+            "Shared $shared/${state.rows.len()}",
+            "Selected ${state.selected.len()}",
+            "Showing ${four_digits(state.rows.len())}/${four_digits(state.library.profiles.len())}",
+        ],
+    }
+}
+
+pub fn profiles_screen(state: State, mut screen: Screen) {
+    let has: bool = !state.selected.is_empty()
+    let in_folder: bool = state.folder != ALL_FOLDERS && state.folder != 0
+    screen.actions = [
+        Button { command: .LoadProfiles, label: "Load selected profiles", icon: .Open, enabled: has },
+        Button { command: .ImportDat, label: "Import DAT", icon: .Import },
+        Button { command: .NewFolder, label: "Add new folder", icon: .NewFolder },
+        Button { command: .ShowProperties, label: "Properties", icon: .Properties, enabled: has },
+        Button { command: .RemoveSelected, label: "Delete", icon: .Remove, enabled: has || in_folder },
+        Button { command: .BatchScan, label: "Batch scan selected profiles", icon: .ScanAll, enabled: has && !busy(state) },
+    ]
+    screen.tree = folder_tree(state)
+    let columns: Vec<Column> = profile_columns()
+    screen.panels = [
+        .FindBar {
+            fields: [Field { id: .Find, label: "Find description:", kind: .Text, value: state.find.clone() }],
+            buttons: [
+                Button { command: .FindNext, label: "Find next", icon: .Down },
+                Button { command: .FindPrevious, label: "Find previous", icon: .Up },
+            ],
+        },
+        .Grid {
+            table: Table { id: .Profiles, columns: move columns, rows: state.rows.len(), cursor: if state.rows.is_empty() { .None } else { .Some(state.cursor) }, cursor_serial: state.scroll_serial, sort_column: state.sort_column, sort_descending: state.sort_descending },
+            weight: 1,
+            height: 0,
+        },
+        profile_counters(state),
+    ]
+}

@@ -1,0 +1,8 @@
+Package {
+    name: "rommue.app"
+    version: "0.1.0"
+    caps: [.Fs, .Process, .Env, .Clock, .Random]
+    deps: [
+        Dep { name: "rommue.core", caps: [.Fs, .Process, .Env, .Clock, .Random] }
+    ]
+}

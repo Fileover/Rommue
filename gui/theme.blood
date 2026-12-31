@@ -1,0 +1,158 @@
+/// Colors and the styles every frame interns: a light, classic Windows look.
+namespace gui
+
+pub const TOOLBAR_H: f32 = 62.0
+pub const ACTIONS_H: f32 = 32.0
+pub const STATUS_H: f32 = 22.0
+pub const TREE_W: f32 = 180.0
+pub const RAIL_W: f32 = 36.0
+pub const HEADER_H: f32 = 22.0
+pub const ROW_H: f32 = 20.0
+/// Wheel points per row. Hosts send 8 pt for each line the system scrolls per notch.
+pub const WHEEL_ROW: f32 = 8.0
+pub const SCROLLBAR_W: f32 = 12.0
+
+pub const INK: u32 = 0x1E1E1E
+pub const INK_SOFT: u32 = 0x5F6368
+pub const INK_OFF: u32 = 0xA6A6A6
+pub const CHROME: u32 = 0xF0F0F0
+pub const LINE: u32 = 0xD4D4D4
+pub const PAPER: u32 = 0xFFFFFF
+pub const HEADER: u32 = 0xF5F6F7
+pub const SELECTED: u32 = 0xCCE8FF
+pub const SELECTED_LINE: u32 = 0x99D1FF
+pub const HOVER: u32 = 0xE5F3FF
+pub const ACCENT: u32 = 0x0067C0
+pub const BAND: u32 = 0xDCE3EE
+
+pub fn hue(value: u32) -> ui.Color {
+    ui.Color.from_rgb(value, 1.0)
+}
+
+/// Style ids are only valid for the frame that interned them.
+@derive(Copy)
+pub struct Styles {
+    pub window: ui.StyleId,
+    pub chrome: ui.StyleId,
+    pub paper: ui.StyleId,
+    pub line: ui.StyleId,
+    pub text: ui.StyleId,
+    pub soft: ui.StyleId,
+    pub off: ui.StyleId,
+    pub strong: ui.StyleId,
+    pub small: ui.StyleId,
+    pub small_off: ui.StyleId,
+    pub tool: ui.StyleId,
+    pub tool_on: ui.StyleId,
+    pub tool_off: ui.StyleId,
+    pub button: ui.StyleId,
+    pub button_off: ui.StyleId,
+    pub header: ui.StyleId,
+    pub header_cell: ui.StyleId,
+    pub row: ui.StyleId,
+    pub row_selected: ui.StyleId,
+    pub row_focused: ui.StyleId,
+    pub cell: ui.StyleId,
+    pub table: ui.StyleId,
+    pub track: ui.StyleId,
+    pub thumb: ui.StyleId,
+    pub band: ui.StyleId,
+    pub tab: ui.StyleId,
+    pub tab_on: ui.StyleId,
+    pub input: ui.StyleId,
+    pub bar_back: ui.StyleId,
+    pub bar_fill: ui.StyleId,
+    pub scrim: ui.StyleId,
+    pub clear_layer: ui.StyleId,
+    pub dialog: ui.StyleId,
+    pub menu: ui.StyleId,
+    pub menu_item: ui.StyleId,
+}
+
+priv fn font(size: f32) -> ui.Font {
+    ui.Font.sized(size, ui.FACE_REGULAR)
+}
+
+priv fn ink<Msg>(mut v: ui.View<Msg>, color: u32, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(hue(color)), font: ui.Font.sized(size, face) })
+}
+
+priv fn surface<Msg>(mut v: ui.View<Msg>, fill: u32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(hue(fill)), color: .Some(hue(INK)), font: font(12.0) })
+}
+
+priv fn boxed<Msg>(mut v: ui.View<Msg>, fill: u32, border: u32, radius: f32, hover: u32) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(hue(fill)),
+        hover_bg: .Some(hue(hover)),
+        pressed_bg: .Some(hue(SELECTED)),
+        border_w: 1.0,
+        border: .Some(hue(border)),
+        radius,
+        color: .Some(hue(INK)),
+        font: font(12.0),
+    })
+}
+
+pub fn styles<Msg>(mut v: ui.View<Msg>) -> Styles {
+    Styles {
+        window: surface(mut v, CHROME),
+        chrome: surface(mut v, CHROME),
+        paper: surface(mut v, PAPER),
+        line: surface(mut v, LINE),
+        text: ink(mut v, INK, 12.0, ui.FACE_REGULAR),
+        soft: ink(mut v, INK_SOFT, 12.0, ui.FACE_REGULAR),
+        off: ink(mut v, INK_OFF, 12.0, ui.FACE_REGULAR),
+        strong: ink(mut v, INK, 13.0, ui.FACE_SEMIBOLD),
+        small: ink(mut v, INK, 11.0, ui.FACE_REGULAR),
+        small_off: ink(mut v, INK_OFF, 11.0, ui.FACE_REGULAR),
+        tool: boxed(mut v, CHROME, CHROME, 3.0, HOVER),
+        tool_on: boxed(mut v, SELECTED, SELECTED_LINE, 3.0, SELECTED),
+        tool_off: boxed(mut v, CHROME, CHROME, 3.0, CHROME),
+        button: boxed(mut v, PAPER, LINE, 3.0, HOVER),
+        button_off: boxed(mut v, CHROME, LINE, 3.0, CHROME),
+        header: surface(mut v, HEADER),
+        header_cell: boxed(mut v, HEADER, LINE, 0.0, HOVER),
+        row: v.style(ui.Style { bg: .Some(hue(PAPER)), hover_bg: .Some(hue(HOVER)), color: .Some(hue(INK)), font: font(12.0) }),
+        row_selected: v.style(ui.Style { bg: .Some(hue(SELECTED)), color: .Some(hue(INK)), font: font(12.0) }),
+        row_focused: boxed(mut v, SELECTED, SELECTED_LINE, 0.0, SELECTED),
+        cell: v.style(ui.Style { clip_children: true, pad: ui.Insets.xy(4.0, 0.0) }),
+        table: v.style(ui.Style { bg: .Some(hue(PAPER)), border_w: 1.0, border: .Some(hue(LINE)), clip_children: true }),
+        track: surface(mut v, CHROME),
+        thumb: v.style(ui.Style { bg: .Some(hue(0xBDBDBD)), radius: 5.0 }),
+        band: v.style(ui.Style { bg: .Some(hue(BAND)), color: .Some(hue(INK)), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), clip_children: true }),
+        tab: boxed(mut v, CHROME, LINE, 3.0, HOVER),
+        tab_on: boxed(mut v, PAPER, LINE, 3.0, PAPER),
+        input: boxed(mut v, PAPER, LINE, 2.0, PAPER),
+        bar_back: v.style(ui.Style { bg: .Some(hue(0xE6E6E6)), radius: 3.0 }),
+        bar_fill: v.style(ui.Style { bg: .Some(hue(0x3A96DD)), radius: 3.0 }),
+        scrim: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.28)) }),
+        clear_layer: v.style(ui.Style { overlay: true, blocks_input: true }),
+        dialog: v.style(ui.Style {
+            overlay: true,
+            blocks_input: true,
+            bg: .Some(hue(CHROME)),
+            border_w: 1.0,
+            border: .Some(hue(0x8A8A8A)),
+            radius: 6.0,
+            color: .Some(hue(INK)),
+            font: font(12.0),
+            shadow_blur: 24.0,
+            shadow_dy: 8.0,
+            shadow_alpha: 0.3,
+        }),
+        menu: v.style(ui.Style {
+            overlay: true,
+            blocks_input: true,
+            bg: .Some(hue(PAPER)),
+            border_w: 1.0,
+            border: .Some(hue(0x9A9A9A)),
+            radius: 4.0,
+            pad: ui.Insets.all(3.0),
+            shadow_blur: 12.0,
+            shadow_dy: 4.0,
+            shadow_alpha: 0.25,
+        }),
+        menu_item: boxed(mut v, PAPER, PAPER, 2.0, HOVER),
+    }
+}

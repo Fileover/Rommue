@@ -1,0 +1,140 @@
+/// ZIP central directory listing (including Zip64), read without loading the archive.
+namespace rom
+
+pub struct ZipError {
+    pub message: str
+}
+
+/// One file entry of an archive or folder.
+pub struct Entry {
+    /// Name as stored in the container, `/` separated.
+    pub name: str
+    pub size: u64 = 0
+    pub crc: str = ""
+    pub md5: str = ""
+    pub sha1: str = ""
+}
+
+priv fn le16(data: [u8], at: u64) -> u64 {
+    data[at].to_u64() | (data[at + 1].to_u64() << 8)
+}
+
+priv fn le32(data: [u8], at: u64) -> u64 {
+    le16(data, at) | (le16(data, at + 2) << 16)
+}
+
+priv fn le64(data: [u8], at: u64) -> u64 {
+    le32(data, at) | (le32(data, at + 4) << 32)
+}
+
+priv fn read_block_at(fd: std.os.Fd, at: u64, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError, ZipError } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(len)
+    while out.len() < len {
+        let got: u64 = std.sys.Fs.read_at(fd, at + out.len(), len - out.len(), mut out)?
+        if got == 0 {
+            fail ZipError { message: "Unexpected end of ZIP file" }
+        }
+    }
+    out
+}
+
+priv fn entry_name(raw: [u8], utf8: bool) -> str {
+    if utf8 || std.bytes.is_valid_utf8(raw) {
+        return std.bytes.to_str(raw) ?? ""
+    }
+    let converted: std.bytes.Bytes = latin1_to_utf8(raw)
+    converted.to_str() ?? ""
+}
+
+priv fn parse_directory(dir: [u8], count: u64) -> Vec<Entry> fails { ZipError } {
+    let entries: Vec<Entry> = Vec.new()
+    let at: u64 = 0
+    for _ in 0..count {
+        if at + 46 > dir.len() || le32(dir, at) != 0x02014b50 {
+            fail ZipError { message: "Damaged ZIP central directory" }
+        }
+        let flags: u64 = le16(dir, at + 8)
+        let crc: u64 = le32(dir, at + 16)
+        let size: u64 = le32(dir, at + 24)
+        let name_len: u64 = le16(dir, at + 28)
+        let extra_len: u64 = le16(dir, at + 30)
+        let comment_len: u64 = le16(dir, at + 32)
+        let next: u64 = at + 46 + name_len + extra_len + comment_len
+        if next > dir.len() {
+            fail ZipError { message: "Damaged ZIP central directory" }
+        }
+        let name: str = entry_name(dir[at + 46..at + 46 + name_len], (flags & 0x800) != 0)
+        if size == 0xFFFF_FFFF {
+            let x: u64 = at + 46 + name_len
+            let end: u64 = x + extra_len
+            while x + 4 <= end {
+                let id: u64 = le16(dir, x)
+                let len: u64 = le16(dir, x + 2)
+                if id == 1 && len >= 8 && x + 12 <= end {
+                    size = le64(dir, x + 4)
+                    break
+                }
+                x += 4 + len
+            }
+        }
+        if !name.is_empty() && !name.ends_with("/") && !name.ends_with("\\") {
+            entries.push(Entry { name: move name, size, crc: crc_hex(crc.to_u32()) })
+        }
+        at = next
+    }
+    entries
+}
+
+priv fn list_open_zip(fd: std.os.Fd, total: u64) -> Vec<Entry> needs { std.sys.Fs } fails { std.sys.IoError, ZipError } {
+    if total < 22 {
+        fail ZipError { message: "Not a ZIP file" }
+    }
+    let tail_len: u64 = std.num.min(total, 65_577)
+    let tail_at: u64 = total - tail_len
+    let tail_bytes: std.bytes.Bytes = read_block_at(fd, tail_at, tail_len)?
+    let tail: [u8] = tail_bytes.view_of()
+    let eocd: u64 = tail_len
+    let i: u64 = tail_len - 22
+    while true {
+        if le32(tail, i) == 0x06054b50 {
+            eocd = i
+            break
+        }
+        if i == 0 {
+            break
+        }
+        i -= 1
+    }
+    if eocd == tail_len {
+        fail ZipError { message: "ZIP end record not found" }
+    }
+    let count: u64 = le16(tail, eocd + 10)
+    let dir_size: u64 = le32(tail, eocd + 12)
+    let dir_at: u64 = le32(tail, eocd + 16)
+    if (count == 0xFFFF || dir_size == 0xFFFF_FFFF || dir_at == 0xFFFF_FFFF) && eocd >= 20 && le32(tail, eocd - 20) == 0x07064b50 {
+        let record_at: u64 = le64(tail, eocd - 12)
+        if record_at >= total || total - record_at < 56 {
+            fail ZipError { message: "Damaged Zip64 record" }
+        }
+        let record: std.bytes.Bytes = read_block_at(fd, record_at, 56)?
+        if le32(record.view_of(), 0) != 0x06064b50 {
+            fail ZipError { message: "Damaged Zip64 record" }
+        }
+        count = le64(record.view_of(), 32)
+        dir_size = le64(record.view_of(), 40)
+        dir_at = le64(record.view_of(), 48)
+    }
+    if dir_size > 134_217_728 || dir_at > total || total - dir_at < dir_size {
+        fail ZipError { message: "Damaged ZIP central directory" }
+    }
+    let dir: std.bytes.Bytes = read_block_at(fd, dir_at, dir_size)?
+    parse_directory(dir.view_of(), count)?
+}
+
+/// Lists the files of a ZIP archive with their sizes and CRC-32s.
+pub fn list_zip(path: str) -> Vec<Entry> needs { std.sys.Fs } fails { std.sys.IoError, ZipError } {
+    let info: std.sys.Stat = std.sys.Fs.stat(path)?
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    list_open_zip(fd, info.len)?
+}

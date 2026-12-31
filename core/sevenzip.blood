@@ -1,0 +1,135 @@
+/// The 7-Zip command line program: reading 7z/rar and writing every archive.
+namespace rom
+
+pub struct ArchiveError {
+    pub message: str
+}
+
+priv fn candidate_paths() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = Vec.new()
+    for var in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
+        if std.sys.Env.var(var) is .Some(dir) {
+            out.push(join_path(dir, "7-Zip/7z.exe"))
+        }
+    }
+    out.push("/usr/bin/7z")
+    out.push("/usr/local/bin/7z")
+    out.push("/opt/homebrew/bin/7z")
+    out
+}
+
+/// Returns the configured 7-Zip program, or the first one found. "" when there is none.
+pub fn find_seven_zip(configured: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if !configured.is_empty() {
+        if (std.sys.Fs.exists(configured) ?? false) {
+            return configured.clone()
+        }
+        return ""
+    }
+    for p in candidate_paths() {
+        if (std.sys.Fs.exists(p) ?? false) {
+            return p.clone()
+        }
+    }
+    ""
+}
+
+priv fn run_seven_zip(exe: str, args: Vec<str>, cwd: str) -> str needs { std.sys.Process } fails { ArchiveError } {
+    if exe.is_empty() {
+        fail ArchiveError { message: "7-Zip was not found. Set its path in Settings > Advanced." }
+    }
+    let cmd: std.sys.Command = std.sys.command(exe)
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    if !cwd.is_empty() {
+        std.sys.in_dir(mut cmd, cwd)
+    }
+    let result: std.sys.BytesOutput = std.sys.BytesOutput { status: std.sys.Exit.Code(0), stdout: Vec.new() }
+    try {
+        result = std.sys.run_bytes(cmd, 67_108_864)?
+    } catch {
+        e => { fail ArchiveError { message: "Could not run 7-Zip: $e" } },
+    }
+    if result.truncated {
+        fail ArchiveError { message: "7-Zip output is too large" }
+    }
+    let succeeded: bool = match result.status {
+        .Code(code) => code == 0,
+        _ => false,
+    }
+    if !succeeded {
+        let detail: str = (std.bytes.to_str(result.stderr) ?? "").trim().clone()
+        fail ArchiveError { message: "7-Zip failed: $detail" }
+    }
+    std.sys.decode_utf8_lossy(result.stdout)
+}
+
+priv struct SltBlock {
+    path: str = ""
+    size: u64 = 0
+    crc: str = ""
+    folder: bool = false
+}
+
+priv fn flush_block(mut block: SltBlock, mut entries: Vec<Entry>) {
+    if !block.path.is_empty() && !block.folder {
+        let name: str = block.path.replace("\\", "/")
+        entries.push(Entry { name: move name, size: block.size, crc: block.crc.clone() })
+    }
+    block = SltBlock {}
+}
+
+/// Parses the output of `7z l -slt`.
+pub fn parse_slt_listing(output: str) -> Vec<Entry> {
+    let entries: Vec<Entry> = Vec.new()
+    let block: SltBlock = SltBlock {}
+    let started: bool = false
+    for line in output.split("\n") {
+        let text: str = line.clone()
+        if text.ends_with("\r") {
+            text = text[..text.len() - 1].clone()
+        }
+        if !started {
+            started = text.starts_with("----------")
+        } else if text.is_empty() {
+            flush_block(mut block, mut entries)
+        } else if text.starts_with("Path = ") {
+            flush_block(mut block, mut entries)
+            block.path = text[7..].clone()
+        } else if text.starts_with("Size = ") {
+            block.size = parse_size(text[7..].clone()) ?? 0
+        } else if text.starts_with("CRC = ") {
+            block.crc = normalize_hex(text[6..].clone(), 8)
+        } else if text == "Folder = +" {
+            block.folder = true
+        } else if text.starts_with("Attributes = D") {
+            block.folder = true
+        }
+    }
+    flush_block(mut block, mut entries)
+    entries
+}
+
+/// Lists the files of any archive 7-Zip can read.
+pub fn list_archive(exe: str, path: str) -> Vec<Entry> needs { std.sys.Process } fails { ArchiveError } {
+    let output: str = run_seven_zip(exe, ["l", "-slt", "-sccUTF-8", "-p-", "--", path.clone()], "")?
+    let entries: Vec<Entry> = parse_slt_listing(output)
+    // 7-Zip leaves the CRC of empty files blank.
+    for e in mut entries {
+        if e.size == 0 && e.crc.is_empty() {
+            e.crc = "00000000"
+        }
+    }
+    entries
+}
+
+/// Extracts every file of `path` into `into`, keeping folders. `into` must be empty.
+pub fn extract_archive(exe: str, path: str, into: str) needs { std.sys.Process } fails { ArchiveError } {
+    let _ = run_seven_zip(exe, ["x", "-y", "-sccUTF-8", "-p-", "-o$into", "--", path.clone()], "")?
+}
+
+/// Creates `archive` with every file below `folder`. `format` is "zip" or "7z".
+pub fn create_archive(exe: str, archive: str, folder: str, format: str) needs { std.sys.Process } fails { ArchiveError } {
+    let _ = run_seven_zip(exe, ["a", "-y", "-sccUTF-8", "-t$format", "-mx=9", archive.clone(), "-r", "--", "."], folder)?
+}

@@ -1,0 +1,174 @@
+/// What a user interface has to draw, with no reference to any widget toolkit. An adapter
+/// renders a `Screen`, asks for rows one at a time and sends `Msg` values back.
+namespace app
+
+/// Icons the adapter draws however it likes.
+@derive(Copy, Eq)
+pub enum Icon {
+    None
+    Profiles
+    Scanner
+    Builder
+    Navigator
+    Updater
+    Statistics
+    Settings
+    Help
+    Open
+    Import
+    NewFolder
+    Properties
+    Remove
+    Add
+    Scan
+    ScanAll
+    Rebuild
+    Fix
+    Report
+    FixDat
+    Folder
+    FolderGreen
+    FolderYellow
+    FolderRed
+    FolderGray
+    FaceGreen
+    FaceYellow
+    FaceRed
+    FaceGray
+    DotGreen
+    DotYellow
+    DotRed
+    DotGray
+    Close
+    Up
+    Down
+    Save
+    Hash
+    Send
+    Clear
+}
+
+pub struct Button {
+    pub command: Command
+    pub label: str
+    pub icon: Icon = .None
+    pub enabled: bool = true
+    /// Pressed in: the current view or a filter that is on.
+    pub active: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Align {
+    Left
+    Center
+    Right
+}
+
+pub struct Column {
+    pub title: str
+    pub width: u64
+    pub align: Align = .Left
+}
+
+pub struct Table {
+    pub id: TableId
+    pub columns: Vec<Column>
+    pub rows: u64
+    /// Row that receives keyboard commands.
+    pub cursor: Option<u64> = Option.None
+    /// Changes when the cursor moves, so the view can scroll to it.
+    pub cursor_serial: u64 = 0
+    pub sort_column: Option<u64> = Option.None
+    pub sort_descending: bool = false
+}
+
+pub struct Row {
+    pub icon: Icon = .None
+    pub cells: Vec<str>
+    pub selected: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum FieldKind {
+    Text
+    Check
+    Choice
+    /// Text with a browse button.
+    Path
+    /// Read only.
+    Info
+}
+
+pub struct Field {
+    pub id: FieldId
+    pub label: str
+    pub kind: FieldKind
+    pub value: str = ""
+    pub checked: bool = false
+    pub options: Vec<str> = Vec.new()
+    pub browse: Option<Command> = Option.None
+}
+
+pub struct TreeNode {
+    pub id: u64
+    pub label: str
+    pub depth: u64 = 0
+    pub selected: bool = false
+}
+
+pub struct Counter {
+    pub icon: Icon
+    pub text: str
+}
+
+pub struct Bar {
+    pub label: str
+    pub text: str
+    /// 0 to 100.
+    pub percent: u64
+}
+
+pub enum Panel {
+    /// Labelled inputs side by side, with buttons: the find bar.
+    FindBar { fields: Vec<Field>, buttons: Vec<Button> },
+    Tabs { titles: Vec<str>, current: u64 },
+    Heading { text: str },
+    /// `weight` 0 means a fixed height of `height` points; otherwise a share of the free space.
+    Grid { table: Table, weight: u64, height: u64 },
+    Counters { items: Vec<Counter>, notes: Vec<str> },
+    Form { fields: Vec<Field> },
+    Buttons { buttons: Vec<Button> },
+    Progress { label: str, detail: str, percent: u64, overall: u64 },
+    Bars { bars: Vec<Bar> },
+    Text { lines: Vec<str> },
+}
+
+pub struct Dialog {
+    pub title: str
+    pub heading: str = ""
+    /// Left hand category list, empty for most dialogs.
+    pub categories: Vec<str> = Vec.new()
+    pub category: u64 = 0
+    pub panels: Vec<Panel> = Vec.new()
+    pub buttons: Vec<Button> = Vec.new()
+    pub width: u64 = 560
+    pub height: u64 = 420
+}
+
+pub struct Screen {
+    pub title: str
+    /// The big view buttons.
+    pub toolbar: Vec<Button>
+    /// The small buttons of the current view.
+    pub actions: Vec<Button> = Vec.new()
+    /// Sidebar, empty when the view has none.
+    pub tree: Vec<TreeNode> = Vec.new()
+    pub panels: Vec<Panel> = Vec.new()
+    /// Vertical buttons on the right edge.
+    pub rail: Vec<Button> = Vec.new()
+    pub status_left: str = ""
+    pub status_right: str = ""
+    pub dialog: Option<Dialog> = Option.None
+    /// Context menu, empty when closed.
+    pub menu: Vec<Button> = Vec.new()
+}

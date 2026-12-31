@@ -1,0 +1,282 @@
+/// Long running work, advanced one bounded step per `Tick`.
+namespace app
+
+/// How long one `Tick` may keep working before the interface redraws.
+const TICK_BUDGET_NS: u64 = 40_000_000
+
+priv fn scan_options(state: State) -> rom.ScanOptions {
+    rom.ScanOptions { force_md5: state.library.settings.force_md5, force_sha1: state.library.settings.force_sha1 }
+}
+
+pub fn seven_zip(state: State) -> str needs { std.sys.Fs, std.sys.Env } {
+    rom.find_seven_zip(state.library.settings.seven_zip)
+}
+
+/// Starts scanning the ROM folders of a profile that is open in a tab.
+pub fn start_scan(mut state: State, profile: u64, move queue: Vec<u64>) needs { std.sys.Fs, std.sys.Env } {
+    if tab_index(state, profile).is_none() {
+        let previous: View = state.view
+        let previous_tab: u64 = state.tab
+        open_profiles(mut state, [profile])
+        state.view = previous
+        if state.tabs.len() > 1 {
+            state.tab = previous_tab
+        }
+    }
+    let .Some(t) = tab_index(state, profile) else { return }
+    let .Some(p) = profile_index(state, profile) else { return }
+    let dirs: Vec<str> = state.library.profiles[p].dirs.clone()
+    if dirs.is_empty() {
+        state.scan_dialog.log.push(rom.log_line(.Error, "No ROM folder", state.library.profiles[p].description))
+        state.scan_dialog.action = "Add a ROM folder first"
+        if !queue.is_empty() {
+            let next: u64 = queue.remove(0) catch { _ => 0 }
+            start_scan(mut state, next, move queue)
+        }
+        return
+    }
+    // Neither the backups nor the library may be treated as ROMs.
+    let skip: Vec<str> = [backup_folder(state), state.data_dir.clone()]
+    // "Rebuild from path" folders are never changed, even inside a ROM folder.
+    let read_only: Vec<str> = skip.clone()
+    for source in state.scan_dialog.sources {
+        read_only.push(source.clone())
+    }
+    try {
+        let containers: Vec<rom.Container> = rom.discover(dirs, false, read_only)?
+        if !state.scan_dialog.sources.is_empty() {
+            let sources: Vec<rom.Container> = rom.discover(state.scan_dialog.sources, true, skip)?
+            for c in sources {
+                containers.push(c.clone())
+            }
+        }
+        let options: rom.ScanOptions = rom.required_options(state.tabs[t].data.dat, scan_options(state))
+        let job: rom.ScanJob = rom.ScanJob.new(move containers, options, seven_zip(state))
+        state.scan = .Some(ScanRun { profile, job: move job, queue: move queue })
+        state.scan_dialog.action = "Scanning"
+        state.scan_dialog.plan = .None
+        state.status = "Scanning"
+    } catch {
+        std.sys.IoError { path, kind } => {
+            state.scan_dialog.log.push(rom.log_line(.Error, "Cannot read folder", "$path ($kind)"))
+            state.scan_dialog.action = "Scan failed"
+        },
+    }
+}
+
+priv fn planned_actions(dat: rom.Dat, containers: Vec<rom.Container>, result: rom.ScanResult, plan: rom.FixPlan) -> Vec<rom.LogLine> {
+    let lines: Vec<rom.LogLine> = Vec.new()
+    for c in containers {
+        if !c.error.is_empty() {
+            lines.push(rom.log_line(.Error, "Cannot read file", "${c.path}: ${c.error}"))
+        }
+    }
+    for s in plan.sets {
+        if s.action == .Rename {
+            lines.push(rom.log_line(.Warning, "Set needs to be renamed", "${rom.base_name(s.old)} > ${rom.base_name(s.target)}"))
+            continue
+        }
+        for item in s.items {
+            let c: u64 = item.source.c
+            let entry_name: str = containers[c].entries[item.source.e].name.clone()
+            let in_place: bool = containers[c].path == s.target && entry_name == item.name
+            if !in_place {
+                lines.push(rom.log_line(.Warning, "File needs to be fixed", "${rom.shown_path(containers[c].root, containers[c].path)} > $entry_name"))
+            }
+        }
+    }
+    for l in result.unneeded {
+        let c: u64 = l.c
+        lines.push(rom.log_line(.Warning, "This file is no longer needed in this profile", "${rom.shown_path(containers[c].root, containers[c].path)} > ${containers[c].entries[l.e].name}"))
+    }
+    for g in plan.conflicts {
+        lines.push(rom.log_line(.Error, "Cannot fix set", "${dat.games[g].name}: another set needs the same file name"))
+    }
+    for c in plan.unneeded {
+        lines.push(rom.log_line(.Warning, "Will be moved to the backup folder", rom.shown_path(containers[c].root, containers[c].path)))
+    }
+    lines
+}
+
+priv fn fix_options(state: State) -> rom.FixOptions {
+    rom.FixOptions {
+        seven_z: state.library.settings.seven_z,
+        clean_sets: state.library.settings.clean_sets,
+        move_unknown: state.library.settings.move_unknown,
+    }
+}
+
+/// Stores the outcome of a finished scan and prepares the fixes.
+priv fn finish_scan(mut state: State, move run: ScanRun) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let .Some(t) = tab_index(state, run.profile) else { return }
+    let .Some(p) = profile_index(state, run.profile) else { return }
+    let split: bool = state.library.profiles[p].split
+    let containers: Vec<rom.Container> = std.mem.replace(mut run.job.containers, Vec.new())
+    let result: rom.ScanResult = rom.resolve(state.tabs[t].data.dat, containers, split)
+    let marks: Vec<str> = Vec.new()
+    let have_sets: u64 = 0
+    let have_roms: u64 = 0
+    let fixable: u64 = 0
+    let total_roms: u64 = 0
+    for g in 0..result.games.len() {
+        let m: str = rom.marks_of(state.tabs[t].data.dat.games[g], result.games[g])
+        let c: rom.SetCounts = rom.count_marks(m)
+        if c.status() == .Complete {
+            have_sets += 1
+        }
+        have_roms += c.have
+        fixable += c.fixable
+        total_roms += c.total()
+        marks.push(move m)
+    }
+    state.tabs[t].data.marks = move marks
+    state.library.profiles[p].have_sets = have_sets
+    state.library.profiles[p].have_roms = have_roms
+    state.library.profiles[p].fixable_roms = fixable
+    state.library.profiles[p].total_roms = total_roms
+    state.library.profiles[p].last_scan = rom.now_text()
+    try {
+        rom.save_profile(state.data_dir, run.profile, state.tabs[t].data)?
+    } catch {
+        std.sys.IoError { path, kind } => { report_io(mut state, "Could not save the scan", path, kind) },
+    }
+    save_library(mut state)
+
+    let plan: rom.FixPlan = rom.plan_fixes(state.tabs[t].data.dat, containers, result, state.library.profiles[p].dirs, fix_options(state))
+    let lines: Vec<rom.LogLine> = planned_actions(state.tabs[t].data.dat, containers, result, plan)
+    // Scroll the log to this scan's summary, past anything an earlier run left there.
+    state.scan_dialog.log_cursor = state.scan_dialog.log.len()
+    state.scan_dialog.log.push(rom.log_line(.Good, "Scan finished", "${state.library.profiles[p].description}: $have_sets/${result.games.len()} sets, $have_roms/$total_roms ROMs, $fixable to fix"))
+    for line in lines {
+        state.scan_dialog.log.push(rom.log_line(line.kind, line.action, line.detail))
+    }
+    state.tabs[t].containers = move containers
+    state.tabs[t].result = .Some(move result)
+    refresh_tab(state.library, mut state.tabs[t])
+    refresh_profile_rows(mut state)
+    state.status = "Scan finished"
+    state.scan_dialog.action = "Scan finished"
+
+    if !run.queue.is_empty() {
+        let next: u64 = run.queue.remove(0) catch { _ => 0 }
+        let rest: Vec<u64> = std.mem.replace(mut run.queue, Vec.new())
+        start_scan(mut state, next, move rest)
+    } else if !plan.is_empty() {
+        state.scan_dialog.plan = .Some(move plan)
+        state.scan_dialog.show_log = true
+    }
+}
+
+/// Applies the fixes found by the last scan of the current tab.
+pub fn start_fix(mut state: State) needs { std.sys.Fs, std.sys.Env } {
+    let t: u64 = state.tab
+    if t >= state.tabs.len() || busy(state) {
+        return
+    }
+    let plan: Option<rom.FixPlan> = std.mem.replace(mut state.scan_dialog.plan, .None)
+    let .Some(found) = move plan else { return }
+    let containers: Vec<rom.Container> = std.mem.replace(mut state.tabs[t].containers, Vec.new())
+    state.tabs[t].result = .None
+    let backup: str = rom.join_path(backup_folder(state), rom.path_key_name(state.library.profiles[profile_index(state, state.tabs[t].profile) ?? 0].name))
+    state.fix = .Some(rom.FixJob.new(move found, move containers, seven_zip(state), backup))
+    state.scan_dialog.action = "Fixing"
+    state.scan_dialog.show_log = true
+    state.status = "Fixing"
+}
+
+priv fn finish_fix(mut state: State, move job: rom.FixJob) needs { std.sys.Fs, std.sys.Env } {
+    let errors: u64 = 0
+    for line in job.log {
+        if line.kind == .Error {
+            errors += 1
+        }
+        state.scan_dialog.log.push(rom.log_line(line.kind, line.action, line.detail))
+    }
+    state.scan_dialog.log.push(rom.log_line(if errors == 0 { .Good } else { .Error }, "Fix finished", "$errors error(s)"))
+    state.status = "Fix finished"
+    // Scan again so the lists show what is really on disk now.
+    if state.tab < state.tabs.len() {
+        start_scan(mut state, state.tabs[state.tab].profile, Vec.new())
+    }
+}
+
+/// Hashes a folder for the Builder.
+pub fn start_hash(mut state: State, folder: str) needs { std.sys.Fs, std.sys.Env } {
+    try {
+        let containers: Vec<rom.Container> = rom.discover([folder.clone()], false, [])?
+        let options: rom.ScanOptions = rom.ScanOptions { force_md5: state.builder.md5, force_sha1: state.builder.sha1 }
+        state.hashing = .Some(rom.ScanJob.new(move containers, options, seven_zip(state)))
+        state.status = "Hashing"
+        if state.builder.name.is_empty() {
+            state.builder.name = rom.base_name(folder)
+            state.builder.description = state.builder.name.clone()
+        }
+    } catch {
+        std.sys.IoError { path, kind } => { report_io(mut state, "Cannot read folder", path, kind) },
+    }
+}
+
+priv fn finish_hash(mut state: State, move job: rom.ScanJob) {
+    let failed: Vec<str> = Vec.new()
+    for c in job.containers {
+        if !c.error.is_empty() {
+            failed.push("${rom.base_name(c.path)}: ${c.error}")
+        } else {
+            state.builder.containers.push(c.clone())
+        }
+    }
+    state.builder.dat = rom.build_dat(state.builder.containers, rom.Dat {})
+    state.status = "Hashing finished"
+    if !failed.is_empty() {
+        show_message(mut state, "Some files could not be read", move failed)
+    }
+}
+
+pub fn stop_work(mut state: State) {
+    if state.fix.is_some() {
+        // Stopping between sets leaves every set either fully old or fully new.
+        state.scan_dialog.log.push(rom.log_line(.Warning, "Stopped", "Fix stopped by user; scan again to refresh"))
+    } else if state.scan.is_some() {
+        state.scan_dialog.log.push(rom.log_line(.Warning, "Stopped", "Scan stopped by user"))
+    }
+    state.scan = .None
+    state.fix = .None
+    state.hashing = .None
+    state.scan_dialog.action = "Stopped"
+    state.status = "Ready"
+}
+
+/// Does up to a few dozen milliseconds of whatever is running.
+pub fn tick(mut state: State) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let started: u64 = std.perf.now_ns()
+    while busy(state) {
+        if state.scan.is_some() {
+            let taken: Option<ScanRun> = std.mem.replace(mut state.scan, .None)
+            let .Some(run) = move taken else { break }
+            if run.job.step() {
+                finish_scan(mut state, move run)
+            } else {
+                state.scan = .Some(move run)
+            }
+        } else if state.fix.is_some() {
+            let taken: Option<rom.FixJob> = std.mem.replace(mut state.fix, .None)
+            let .Some(job) = move taken else { break }
+            if job.step() {
+                finish_fix(mut state, move job)
+            } else {
+                state.fix = .Some(move job)
+            }
+        } else {
+            let taken: Option<rom.ScanJob> = std.mem.replace(mut state.hashing, .None)
+            let .Some(job) = move taken else { break }
+            if job.step() {
+                finish_hash(mut state, move job)
+            } else {
+                state.hashing = .Some(move job)
+            }
+        }
+        if std.perf.now_ns() - started >= TICK_BUDGET_NS {
+            break
+        }
+    }
+}

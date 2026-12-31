@@ -1,0 +1,122 @@
+/// The Builder view: create a DAT from the files of a folder.
+namespace app
+
+pub fn builder_set_row(state: State, row: u64) -> Row {
+    if row >= state.builder.dat.games.len() {
+        return Row { cells: Vec.new() }
+    }
+    build_builder_set_row(state.builder.dat.games[row], row == state.builder.set_cursor)
+}
+
+priv fn build_builder_set_row(g: rom.Game, selected: bool) -> Row {
+    Row { icon: .Folder, cells: [g.description.clone(), "${g.roms.len()}", format_size(g.total_size())], selected }
+}
+
+pub fn builder_rom_row(state: State, row: u64) -> Row {
+    let s: u64 = state.builder.set_cursor
+    if s >= state.builder.dat.games.len() || row >= state.builder.dat.games[s].roms.len() {
+        return Row { cells: Vec.new() }
+    }
+    build_builder_rom_row(state.builder.dat.games[s].roms[row], row == state.builder.rom_cursor)
+}
+
+priv fn build_builder_rom_row(r: rom.Rom, selected: bool) -> Row {
+    Row { icon: .DotGreen, cells: [r.name.clone(), format_size(r.size), rom.ascii_upper(r.crc), r.md5.clone(), r.sha1.clone()], selected }
+}
+
+/// The DAT with the header typed in the form.
+pub fn builder_dat(state: State) -> rom.Dat {
+    let dat: rom.Dat = state.builder.dat.clone()
+    dat.name = state.builder.name.clone()
+    dat.description = if state.builder.description.is_empty() { state.builder.name.clone() } else { state.builder.description.clone() }
+    dat.category = state.builder.category.clone()
+    dat.version = state.builder.version.clone()
+    dat.author = state.builder.author.clone()
+    dat
+}
+
+/// Adds the definition of the selected set of the scanner to the DAT being built.
+pub fn send_to_builder(mut state: State) {
+    let t: u64 = state.tab
+    if t >= state.tabs.len() || state.tabs[t].visible.is_empty() {
+        return
+    }
+    let game: rom.Game = state.tabs[t].data.dat.games[state.tabs[t].game].clone()
+    for g in state.builder.dat.games {
+        if g.name == game.name {
+            state.status = "Already in the Builder: ${game.name}"
+            return
+        }
+    }
+    state.status = "Sent to Builder: ${game.name}"
+    state.builder.dat.games.push(move game)
+}
+
+pub fn clear_builder(mut state: State) {
+    state.builder.containers = Vec.new()
+    state.builder.dat = rom.Dat {}
+    state.builder.set_cursor = 0
+    state.builder.rom_cursor = 0
+}
+
+pub fn builder_screen(state: State, mut screen: Screen) {
+    let idle: bool = !busy(state)
+    let filled: bool = !state.builder.dat.games.is_empty()
+    screen.actions = [
+        Button { command: .HashFolder, label: "Hash from folder", icon: .Hash, enabled: idle },
+        Button { command: .SaveDat, label: "Create XML DAT file", icon: .Save, enabled: idle && filled && !state.builder.name.is_empty() },
+        Button { command: .ClearBuilder, label: "Clear builder list", icon: .Clear, enabled: idle && filled },
+    ]
+    let panels: Vec<Panel> = [
+        .Heading { text: "Fill in the fields for your new DAT" },
+        .Form {
+            fields: [
+                Field { id: .DatName, label: "Name", kind: .Text, value: state.builder.name.clone() },
+                Field { id: .DatDescription, label: "Description", kind: .Text, value: state.builder.description.clone() },
+                Field { id: .DatCategory, label: "Category", kind: .Text, value: state.builder.category.clone() },
+                Field { id: .DatVersion, label: "Version", kind: .Text, value: state.builder.version.clone() },
+                Field { id: .DatAuthor, label: "Author", kind: .Text, value: state.builder.author.clone() },
+                Field { id: .BuildMd5, label: "Include MD5", kind: .Check, checked: state.builder.md5 },
+                Field { id: .BuildSha1, label: "Include SHA-1", kind: .Check, checked: state.builder.sha1 },
+            ],
+        },
+    ]
+    if state.hashing is .Some(job) {
+        panels.push(.Progress { label: "Action : Hashing", detail: job.current.clone(), percent: job.current_percent, overall: job.percent() })
+        panels.push(.Buttons { buttons: [Button { command: .Stop, label: "Stop" }] })
+    }
+    let sets: u64 = state.builder.dat.games.len()
+    panels.push(.Grid {
+        table: Table {
+            id: .BuilderSets,
+            columns: [
+                Column { title: "Description", width: 420 },
+                Column { title: "Files", width: 80, align: .Right },
+                Column { title: "Total size", width: 120, align: .Right },
+            ],
+            rows: sets,
+            cursor: if sets == 0 { .None } else { .Some(state.builder.set_cursor) },
+        },
+        weight: 1,
+        height: 0,
+    })
+    let roms: u64 = if state.builder.set_cursor < sets { state.builder.dat.games[state.builder.set_cursor].roms.len() } else { 0 }
+    panels.push(.Grid {
+        table: Table {
+            id: .BuilderRoms,
+            columns: [
+                Column { title: "Filename", width: 260 },
+                Column { title: "Size", width: 100, align: .Right },
+                Column { title: "CRC32", width: 90 },
+                Column { title: "MD5", width: 270 },
+                Column { title: "SHA-1", width: 330 },
+            ],
+            rows: roms,
+            cursor: if roms == 0 { .None } else { .Some(state.builder.rom_cursor) },
+        },
+        weight: 1,
+        height: 0,
+    })
+    panels.push(.Counters { items: Vec.new(), notes: ["Sets ${group_digits(sets)}", "ROMs ${group_digits(state.builder.dat.rom_count())}"] })
+    screen.panels = move panels
+}

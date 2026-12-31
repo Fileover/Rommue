@@ -1,0 +1,163 @@
+/// Desktop entry point: the event loop and the requests only the toolkit can carry out.
+namespace gui
+
+priv const WINDOW_W: f32 = 1280.0
+priv const WINDOW_H: f32 = 760.0
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.desktop.DesktopSys } {
+        provide { ui.desktop.Host.Live } {
+            start(std.os.args())
+        }
+    }
+}
+
+priv fn argument(args: Vec<str>, name: str) -> str {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1 < args.len() {
+            return args[i + 1].clone()
+        }
+    }
+    ""
+}
+
+/// Runs a native file dialog, falling back to typing the path where there is none.
+priv fn choose(mut g: Gui, purpose: app.Purpose, move options: ui.desktop.OpenFileOptions) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.desktop.Host } {
+    let failed: bool = false
+    let chosen: Option<Vec<str>> = Option.None
+    try {
+        chosen = ui.desktop.open_files(options)?
+    } catch {
+        _error => { failed = true },
+    }
+    if failed {
+        app.update(mut g.core, app.Msg.PickerUnavailable { purpose })
+    } else if chosen is .Some(paths) {
+        if !paths.is_empty() {
+            app.update(mut g.core, app.Msg.PathChosen { purpose, path: paths[0].clone() })
+        }
+    }
+}
+
+priv fn choose_target(mut g: Gui, purpose: app.Purpose, move options: ui.desktop.SaveFileOptions) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.desktop.Host } {
+    let failed: bool = false
+    let chosen: Option<str> = Option.None
+    try {
+        chosen = ui.desktop.save_file(options)?
+    } catch {
+        _error => { failed = true },
+    }
+    if failed {
+        app.update(mut g.core, app.Msg.PickerUnavailable { purpose })
+    } else if chosen is .Some(path) {
+        app.update(mut g.core, app.Msg.PathChosen { purpose, path: path.clone() })
+    }
+}
+
+priv fn open_folder(path: str) needs { std.sys.Process } {
+    let program: str = if std.os.windows() {
+        "explorer.exe"
+    } else if std.os.macos() {
+        "open"
+    } else {
+        "xdg-open"
+    }
+    let command: std.sys.Command = std.sys.command(program)
+    std.sys.arg(mut command, path)
+    try {
+        let _ = std.sys.run_bytes(command, 4096)?
+    } catch {
+        _error => {},
+    }
+}
+
+/// True when something was asked of the toolkit.
+priv fn run_effects(mut g: Gui, sh: ui.Window) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost, ui.desktop.Host } {
+    let effects: Vec<app.Effect> = app.take_effects(mut g.core)
+    if effects.is_empty() {
+        return false
+    }
+    for effect in effects {
+        match effect {
+            .PickFile { purpose, title, extensions } => {
+                choose(mut g, purpose, ui.desktop.OpenFileOptions { title: .Some(title.clone()), allowed_extensions: extensions.clone() })
+            },
+            .PickFolder { purpose, title } => {
+                choose(mut g, purpose, ui.desktop.OpenFileOptions { title: .Some(title.clone()), can_choose_files: false, can_choose_directories: true })
+            },
+            .PickSavePath { purpose, title, suggested } => {
+                choose_target(mut g, purpose, ui.desktop.SaveFileOptions { title: .Some(title.clone()), default_name: .Some(suggested.clone()) })
+            },
+            .CopyText { text } => {
+                let _ = sh.clipboard_write(text)
+            },
+            .OpenFolder { path } => { open_folder(path) },
+        }
+    }
+    follow(mut g)
+    true
+}
+
+priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, ui.WindowHost, ui.desktop.Host } {
+    let data: str = rom.resolve_data_dir(argument(args, "--data"))
+    let g: Gui = new_gui(app.new_state(data))
+    let sh = ui.Window.open(WINDOW_W, WINDOW_H, "${app.APP_NAME} ${app.APP_VERSION}", ui.tokens.Theme.Light, ui.SurfaceMode.Standard {})
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("rommue: could not open a window")
+        return 2u8
+    }
+    let w: ui.Scene<Event> = ui.Scene.open<Event>(4096, WINDOW_W, WINDOW_H)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let text = ui.OutlineText { advance: 7.0 }
+    follow(mut g)
+    // A new dialog's field can take focus only after a frame has declared it.
+    let focused: ui.Id = ui.Id.none()
+    let pending_focus: ui.Id = ui.Id.none()
+    let open: bool = true
+    while open {
+        let size: ui.Size = w.vp()
+        g.width = size.w
+        g.height = size.h
+        let working: bool = app.busy(g.core)
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
+            sh.poll_inputs_with(if working { 0u64 } else { 30u64 }, mut into, mut w, mut g, text, draw, |mut state: Gui, move event: Event, move cmds: ui.Cmds<Event>| -> ui.Cmds<Event> {
+                receive(mut state, move event)
+                cmds
+            })
+        }
+        if !open {
+            break
+        }
+        let changed: bool = drain(mut g)
+        if changed {
+            ui.Scene.invalidate(mut w)
+        }
+        if app.busy(g.core) {
+            app.update(mut g.core, app.Msg.Tick)
+            follow(mut g)
+            ui.Scene.invalidate(mut w)
+        }
+        if run_effects(mut g, sh) {
+            ui.Scene.invalidate(mut w)
+        }
+        if changed {
+            let target: ui.Id = dialog_focus(app.screen(g.core))
+            if target != focused {
+                focused = target
+                pending_focus = target
+            }
+        }
+        let kind = w.step_host_with(g, mut sh, draw)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut w, kind, w.wants_frame())
+        }
+        if !pending_focus.is_none() {
+            w.input_with(mut g, ui.Input.Focus { id: pending_focus }, draw, |mut _state: Gui, move _event: Event, move cmds: ui.Cmds<Event>| -> ui.Cmds<Event> { cmds })
+            pending_focus = ui.Id.none()
+            ui.Scene.invalidate(mut w)
+        }
+    }
+    sh.close()
+    0u8
+}

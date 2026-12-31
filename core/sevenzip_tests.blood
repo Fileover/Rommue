@@ -1,0 +1,31 @@
+namespace rom
+
+test "7-Zip technical listing is parsed" {
+    let output: str = """
+        Listing archive: x.7z
+
+        --
+        Path = x.7z
+        Type = 7z
+
+        ----------
+        Path = dir
+        Size = 0
+        Attributes = D_ drwxr-xr-x
+        CRC =
+
+        Path = dir\\a.bin
+        Size = 3
+        Attributes = A_ -rw-r--r--
+        CRC = 352441C2
+
+        Path = b.bin
+        Size = 0
+        CRC =
+        """
+    let entries: Vec<Entry> = parse_slt_listing(output)
+    assert entries.len() == 2
+    assert entries[0].name == "dir/a.bin"
+    assert entries[0].crc == "352441c2"
+    assert entries[1].name == "b.bin"
+}

@@ -1,0 +1,70 @@
+/// CRC-32, MD5 and SHA-1 of a ROM, fed in chunks.
+namespace rom
+
+/// What has to be computed besides size and CRC-32.
+@derive(Copy)
+pub struct HashPlan {
+    pub md5: bool = false
+    pub sha1: bool = false
+}
+
+pub struct Digests {
+    pub size: u64 = 0
+    pub crc: str = ""
+    pub md5: str = ""
+    pub sha1: str = ""
+}
+
+pub struct Hasher {
+    plan: HashPlan
+    size: u64
+    crc: u32
+    md5: Md5
+    sha1: std.crypto.Sha1
+}
+
+pub fn Hasher.new(plan: HashPlan) -> Hasher {
+    Hasher { plan, size: 0, crc: 0, md5: Md5.new(), sha1: std.crypto.Sha1.new() }
+}
+
+pub fn Hasher.update(mut h: Hasher, data: [u8]) {
+    h.size += data.len()
+    h.crc = std.hash.crc32_from(h.crc, data)
+    if h.plan.md5 {
+        h.md5.update(data)
+    }
+    if h.plan.sha1 {
+        h.sha1.update(data)
+    }
+}
+
+pub fn crc_hex(crc: u32) -> str {
+    let out: str = ""
+    for i in 0..8 {
+        let shift: u32 = 28 - (i.to_u32() * 4)
+        let nibble: u64 = ((crc >> shift) & 0xF).to_u64()
+        let digit: u8 = std.enc.hex_digit_lower(nibble)
+        let one: [u8; 1] = [digit]
+        out.push(std.bytes.to_str(one) ?? "")
+    }
+    out
+}
+
+pub fn Hasher.finish(mut h: Hasher) -> Digests {
+    let d: Digests = Digests { size: h.size, crc: crc_hex(h.crc) }
+    if h.plan.md5 {
+        let md5: [u8; 16] = h.md5.finish()
+        d.md5 = std.enc.hex_str(md5)
+    }
+    if h.plan.sha1 {
+        let sha1: [u8; 20] = h.sha1.finish()
+        d.sha1 = std.enc.hex_str(sha1)
+    }
+    d
+}
+
+pub fn hash_bytes(data: [u8], plan: HashPlan) -> Digests {
+    let h: Hasher = Hasher.new(plan)
+    h.update(data)
+    h.finish()
+}

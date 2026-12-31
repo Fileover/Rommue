@@ -1,0 +1,281 @@
+/// XML DAT parsing: Logiqx, MAME list XML and software lists.
+namespace rom
+
+/// The text field currently being collected.
+@derive(Copy, Eq)
+priv enum XmlField {
+    Nothing
+    Name
+    Description
+    Version
+    Author
+    Category
+}
+
+priv struct XmlState {
+    dat: Dat
+    notes: ImportNotes
+    game: Game
+    in_game: bool
+    in_header: bool
+    field: XmlField
+    text: std.bytes.Bytes
+    seen: Set<str>
+}
+
+priv fn attr_text(t: xml.Token, buf: [u8], name: str) -> str {
+    match t.attr(buf, name) {
+        .Some(a) => a.value(buf),
+        .None => "",
+    }
+}
+
+/// Parses a decimal or `0x` hexadecimal size.
+pub fn parse_size(text: str) -> Option<u64> {
+    let t: str = text.trim()
+    if t.is_empty() {
+        return .None
+    }
+    let base: u64 = 10
+    let start: u64 = 0
+    if t.starts_with("0x") || t.starts_with("0X") {
+        base = 16
+        start = 2
+        if t.len() == 2 {
+            return .None
+        }
+    }
+    let value: u64 = 0
+    for i in start..t.len() {
+        let c: u8 = t.byte(i)
+        let digit: u64 = 0
+        if c >= '0' && c <= '9' {
+            digit = (c - '0').to_u64()
+        } else if base == 16 && c >= 'a' && c <= 'f' {
+            digit = (c - 'a').to_u64() + 10
+        } else if base == 16 && c >= 'A' && c <= 'F' {
+            digit = (c - 'A').to_u64() + 10
+        } else {
+            return .None
+        }
+        if value > 1_000_000_000_000_000 {
+            return .None
+        }
+        value = value * base + digit
+    }
+    .Some(value)
+}
+
+/// Lowercases a hex digest and checks its width. CRCs may drop leading zeros.
+pub fn normalize_hex(text: str, width: u64) -> str {
+    let t: str = ascii_lower(text.trim())
+    if t.starts_with("0x") {
+        t = t[2..].clone()
+    }
+    if t.is_empty() || t.len() > width {
+        return ""
+    }
+    for i in 0..t.len() {
+        let c: u8 = t.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+            return ""
+        }
+    }
+    if t.len() == width {
+        return t
+    }
+    if width != 8 {
+        return ""
+    }
+    let out: str = ""
+    for _ in 0..(width - t.len()) {
+        out.push("0")
+    }
+    out.push(t)
+    out
+}
+
+/// Builds a ROM from raw DAT fields, counting what has to be left out.
+fn push_rom(mut game: Game, mut seen: Set<str>, mut notes: ImportNotes, raw_name: str, size: str, crc: str, md5: str, sha1: str, merge: str, status: str) {
+    if raw_name.is_empty() {
+        return
+    }
+    if status == "nodump" {
+        notes.no_dump += 1
+        return
+    }
+    let name: str = ""
+    match clean_rom_name(raw_name) {
+        .Some(n) => { name = n.clone() },
+        .None => {
+            notes.unsafe_names += 1
+            return
+        },
+    }
+    let key: str = ascii_lower(name)
+    if !seen.insert(move key) {
+        notes.duplicates += 1
+        return
+    }
+    let parsed: Option<u64> = parse_size(size)
+    let rom: Rom = Rom {
+        name: move name,
+        size: parsed ?? 0,
+        has_size: parsed.is_some(),
+        crc: normalize_hex(crc, 8),
+        md5: normalize_hex(md5, 32),
+        sha1: normalize_hex(sha1, 40),
+        merge: merge.clone(),
+    }
+    game.roms.push(move rom)
+}
+
+priv fn finish_game(mut s: XmlState) {
+    s.in_game = false
+    s.seen = Set.new()
+    let empty: Game = Game { name: "" }
+    let game: Game = std.mem.replace(mut s.game, move empty)
+    if game.roms.is_empty() {
+        return
+    }
+    if !safe_set_name(game.name) {
+        s.notes.unsafe_names += 1
+        return
+    }
+    if game.description.is_empty() {
+        game.description = game.name.clone()
+    }
+    s.dat.games.push(move game)
+}
+
+priv fn start_element(mut s: XmlState, t: xml.Token, buf: [u8], self_closing: bool) {
+    if t.named(buf, "softwarelist") {
+        s.dat.name = attr_text(t, buf, "name")
+        s.dat.description = attr_text(t, buf, "description")
+    } else if t.named(buf, "mame") {
+        s.dat.name = "MAME"
+        s.dat.version = attr_text(t, buf, "build")
+    } else if t.named(buf, "header") {
+        s.in_header = !self_closing
+    } else if t.named(buf, "game") || t.named(buf, "machine") || t.named(buf, "software") {
+        if !self_closing {
+            let bios: str = attr_text(t, buf, "isbios")
+            s.game = Game {
+                name: attr_text(t, buf, "name"),
+                clone_of: attr_text(t, buf, "cloneof"),
+                rom_of: attr_text(t, buf, "romof"),
+                is_bios: bios == "yes",
+            }
+            s.in_game = true
+            s.seen = Set.new()
+        }
+    } else if t.named(buf, "rom") {
+        if s.in_game {
+            let size: str = attr_text(t, buf, "size")
+            push_rom(mut s.game, mut s.seen, mut s.notes, attr_text(t, buf, "name"), size, attr_text(t, buf, "crc"), attr_text(t, buf, "md5"), attr_text(t, buf, "sha1"), attr_text(t, buf, "merge"), attr_text(t, buf, "status"))
+        }
+    } else if t.named(buf, "disk") {
+        if s.in_game {
+            s.notes.disks += 1
+        }
+    } else if !self_closing && (s.in_header || s.in_game) {
+        s.text.clear()
+        if t.named(buf, "description") {
+            s.field = .Description
+        } else if s.in_header && t.named(buf, "name") {
+            s.field = .Name
+        } else if s.in_header && t.named(buf, "version") {
+            s.field = .Version
+        } else if s.in_header && t.named(buf, "author") {
+            s.field = .Author
+        } else if s.in_header && t.named(buf, "category") {
+            s.field = .Category
+        }
+    }
+}
+
+priv fn end_element(mut s: XmlState, t: xml.Token, buf: [u8]) {
+    if s.field != .Nothing {
+        let value: str = (s.text.to_str() ?? "").trim()
+        match s.field {
+            .Name => { s.dat.name = value.clone() },
+            .Description => {
+                if s.in_game {
+                    s.game.description = value.clone()
+                } else {
+                    s.dat.description = value.clone()
+                }
+            },
+            .Version => { s.dat.version = value.clone() },
+            .Author => { s.dat.author = value.clone() },
+            .Category => { s.dat.category = value.clone() },
+            .Nothing => {},
+        }
+        s.field = .Nothing
+    }
+    if t.named(buf, "header") {
+        s.in_header = false
+    } else if t.named(buf, "game") || t.named(buf, "machine") || t.named(buf, "software") {
+        if s.in_game {
+            finish_game(mut s)
+        }
+    }
+}
+
+priv fn scan_tokens(data: [u8], mut s: XmlState) fails { xml.Error } {
+    let scanner: xml.Scanner = xml.Scanner.new()
+    let at: u64 = 0
+    while true {
+        match scanner.next()? {
+            .Token(token) => {
+                let buf: [u8] = scanner.buffer()
+                if token.kind is .StartTag {
+                    start_element(mut s, token, buf, false)
+                } else if token.kind is .EmptyTag {
+                    start_element(mut s, token, buf, true)
+                } else if token.kind is .EndTag {
+                    end_element(mut s, token, buf)
+                } else if token.kind is .Text {
+                    if s.field != .Nothing {
+                        xml.decode_into(token.content(buf), mut s.text)
+                    }
+                } else if token.kind is .Cdata {
+                    if s.field != .Nothing {
+                        s.text.push_bytes(token.content(buf))
+                    }
+                }
+            },
+            .NeedMore => {
+                if at >= data.len() {
+                    scanner.finish()
+                } else {
+                    let end: u64 = std.num.min(at + 1_048_576, data.len())
+                    scanner.push(data[at..end])
+                    at = end
+                }
+            },
+            .Eof => { break },
+        }
+    }
+}
+
+/// Parses an XML DAT already encoded as UTF-8.
+pub fn parse_xml_dat(data: [u8], mut notes: ImportNotes) -> Dat fails { DatError } {
+    let s: XmlState = XmlState {
+        dat: Dat {},
+        notes: ImportNotes {},
+        game: Game { name: "" },
+        in_game: false,
+        in_header: false,
+        field: .Nothing,
+        text: std.bytes.Bytes.new(),
+        seen: Set.new(),
+    }
+    try {
+        scan_tokens(data, mut s)?
+    } catch {
+        e => { fail DatError { message: "Invalid XML: $e" } },
+    }
+    notes = s.notes
+    std.mem.replace(mut s.dat, Dat {})
+}

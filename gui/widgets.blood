@@ -1,0 +1,199 @@
+/// Buttons and form fields.
+namespace gui
+
+pub fn run(command: app.Command) -> Event {
+    Event.App(app.Msg.Run { command })
+}
+
+/// Large view button: icon over label.
+pub fn toolbar_button(mut v: ui.View<Event>, s: Styles, i: u64, b: app.Button) {
+    let style: ui.StyleId = if !b.enabled { s.tool_off } else if b.active { s.tool_on } else { s.tool }
+    v.col_ix(i, ui.Box { style, w: .Fixed { pt: 76.0 }, h: .Fixed { pt: 56.0 }, align: .Center, justify: .Center, gap: 3.0 }, |mut v| {
+        paint_icon(mut v, "i", b.icon, 28.0, !b.enabled)
+        v.text("l", b.label, if b.enabled { s.small } else { s.small_off })
+    })
+    if b.enabled {
+        v.on_click(run(b.command))
+    }
+}
+
+/// Icon and label side by side.
+pub fn text_button(mut v: ui.View<Event>, s: Styles, i: u64, b: app.Button, min_w: f32) {
+    let style: ui.StyleId = if !b.enabled { s.button_off } else if b.active { s.tool_on } else { s.button }
+    v.row_ix(i, ui.Box { style, w: .Hug, h: .Fixed { pt: 26.0 }, min_w, align: .Center, justify: .Center, gap: 5.0, pad: ui.Insets.xy(8.0, 0.0) }, |mut v| {
+        if b.icon != .None {
+            paint_icon(mut v, "i", b.icon, 15.0, !b.enabled)
+        }
+        v.text("l", b.label, if b.enabled { s.text } else { s.off })
+    })
+    if b.enabled {
+        v.on_click(run(b.command))
+    }
+}
+
+/// Square button with an icon only, for the right hand rail.
+pub fn rail_button(mut v: ui.View<Event>, s: Styles, i: u64, b: app.Button) {
+    let style: ui.StyleId = if !b.enabled { s.tool_off } else if b.active { s.tool_on } else { s.tool }
+    v.col_ix(i, ui.Box { style, w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center }, |mut v| {
+        paint_icon(mut v, "i", b.icon, 18.0, !b.enabled)
+    })
+    if b.enabled {
+        v.on_click(run(b.command))
+    }
+    v.describe_click_label(b.label)
+}
+
+priv fn checkbox_mark(mut v: ui.View<Event>, checked: bool) {
+    v.canvas("box", ui.Size { w: 14.0, h: 14.0 }, |mut c, _t| {
+        let edge: ui.Color = hue(if checked { ACCENT } else { 0x767676 })
+        let fill: ui.Color = hue(if checked { ACCENT } else { PAPER })
+        let st: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 1.0, ink: edge }
+        c.tri_solid(ui.canvas.Pt.new(1.0, 1.0), ui.canvas.Pt.new(13.0, 1.0), ui.canvas.Pt.new(13.0, 13.0), fill, 0u32)
+        c.tri_solid(ui.canvas.Pt.new(1.0, 1.0), ui.canvas.Pt.new(13.0, 13.0), ui.canvas.Pt.new(1.0, 13.0), fill, 0u32)
+        c.line(ui.canvas.Pt.new(1.0, 1.0), ui.canvas.Pt.new(13.0, 1.0), st)
+        c.line(ui.canvas.Pt.new(13.0, 1.0), ui.canvas.Pt.new(13.0, 13.0), st)
+        c.line(ui.canvas.Pt.new(13.0, 13.0), ui.canvas.Pt.new(1.0, 13.0), st)
+        c.line(ui.canvas.Pt.new(1.0, 13.0), ui.canvas.Pt.new(1.0, 1.0), st)
+        if checked {
+            let tick: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: 2.0, ink: hue(PAPER) }
+            c.line(ui.canvas.Pt.new(3.5, 7.0), ui.canvas.Pt.new(6.0, 9.8), tick)
+            c.line(ui.canvas.Pt.new(6.0, 9.8), ui.canvas.Pt.new(10.8, 4.4), tick)
+        }
+    })
+}
+
+priv fn radio_mark(mut v: ui.View<Event>, checked: bool) {
+    v.canvas("dot", ui.Size { w: 14.0, h: 14.0 }, |mut c, _t| {
+        let center: ui.canvas.Pt = ui.canvas.Pt.new(7.0, 7.0)
+        c.arc(center, 5.5, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.2, ink: hue(if checked { ACCENT } else { 0x767676 }) })
+        if checked {
+            c.arc(center, 1.5, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 3.0, ink: hue(ACCENT) })
+        }
+    })
+}
+
+priv fn field_key(id: app.FieldId) -> str {
+    match id {
+        .Find => "find",
+        .FindScope => "find-scope",
+        .ProfileDescription => "profile-description",
+        .ProfileFolder => "profile-folder",
+        .Filemode => "filemode",
+        .DatFile => "dat-file",
+        .FolderName => "folder-name",
+        .PathText => "path-text",
+        .ForceMd5 => "force-md5",
+        .ForceSha1 => "force-sha1",
+        .ArchiveFormat => "archive-format",
+        .BackupFolder => "backup-folder",
+        .SevenZipPath => "seven-zip",
+        .CleanSets => "clean-sets",
+        .MoveUnknown => "move-unknown",
+        .ConfirmRemove => "confirm-remove",
+        .Language => "language",
+        .DataFolder => "data-folder",
+        .DetectedSevenZip => "detected-seven-zip",
+        .DatName => "dat-name",
+        .DatDescription => "dat-description",
+        .DatCategory => "dat-category",
+        .DatVersion => "dat-version",
+        .DatAuthor => "dat-author",
+        .BuildMd5 => "build-md5",
+        .BuildSha1 => "build-sha1",
+    }
+}
+
+priv fn radio_item(mut v: ui.View<Event>, s: Styles, i: u64, field: app.Field) {
+    let id: app.FieldId = field.id
+    v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, gap: 5.0 }, |mut v| {
+        radio_mark(mut v, field.options[i] == field.value)
+        v.text("l", field.options[i], s.text)
+    })
+    v.on_click(Event.App(app.Msg.Choose { field: id, index: i }))
+}
+
+priv fn input(mut v: ui.View<Event>, s: Styles, field: app.Field, width: f32) {
+    let id: app.FieldId = field.id
+    let spec: ui.FieldSpec = ui.FieldSpec { w: .Fixed { pt: width }, h: .Fixed { pt: 26.0 }, font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: s.input }
+    v.field(field_key(id), "", field.value, spec, |move text| Event.App(app.Msg.Edit { field: id, value: move text }))
+}
+
+/// The field a dialog starts in: the only field of a one-field dialog, else none. The path
+/// mirrors the keys that `draw`, `draw_dialog`, `draw_panel` and `form_field` declare.
+pub fn dialog_focus(screen: app.Screen) -> ui.Id {
+    if screen.dialog is .Some(dialog) {
+        if dialog.panels.len() == 1 && dialog.panels[0] is .Form { fields } {
+            if fields.len() == 1 && fields[0].kind == .Text {
+                let key: str = field_key(fields[0].id)
+                let window: ui.Id = ui.key("root").child("dialog").child("place").child("window")
+                return window.child("body").child("panels").index(0).child("form").child(key).child(key)
+            }
+        }
+    }
+    ui.Id.none()
+}
+
+/// One labelled form line `width` points wide.
+pub fn form_field(mut v: ui.View<Event>, s: Styles, field: app.Field, width: f32, label_w: f32) {
+    let id: app.FieldId = field.id
+    let height: f32 = field_height(field)
+    let room: f32 = width - label_w - 8.0
+    v.row(field_key(id), ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: height }, align: .Center, gap: 8.0 }, |mut v| {
+        if field.kind == .Check {
+            v.row("check", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, gap: 6.0 }, |mut v| {
+                checkbox_mark(mut v, field.checked)
+                v.text("l", field.label, s.text)
+            })
+            v.on_click(Event.App(app.Msg.Toggle { field: id }))
+        } else {
+            v.row("name", ui.Box { style: s.cell, w: .Fixed { pt: label_w }, h: .Fixed { pt: 22.0 }, align: .Center }, |mut v| {
+                v.text("l", field.label, s.soft)
+            })
+            match field.kind {
+                .Text => { input(mut v, s, field, room) },
+                .Path => {
+                    input(mut v, s, field, room - 98.0)
+                    if field.browse is .Some(command) {
+                        text_button(mut v, s, 0, app.Button { command, label: "Browse..." }, 90.0)
+                    }
+                },
+                .Info => {
+                    v.row("value", ui.Box { style: s.cell, w: .Fixed { pt: room }, h: .Fixed { pt: 22.0 }, align: .Center }, |mut v| {
+                        v.text("v", field.value, s.text)
+                    })
+                },
+                .Choice => {
+                    if field.options.len() > 3 {
+                        v.scroll("options", ui.Box { style: s.input, w: .Fixed { pt: room }, h: .Fixed { pt: height - 6.0 }, pad: ui.Insets.xy(6.0, 2.0) }, |mut v| {
+                            for i in 0..field.options.len() {
+                                radio_item(mut v, s, i, field)
+                            }
+                        })
+                    } else {
+                        v.row("options", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, gap: 14.0 }, |mut v| {
+                            for i in 0..field.options.len() {
+                                radio_item(mut v, s, i, field)
+                            }
+                        })
+                    }
+                },
+                .Check => {},
+            }
+        }
+    })
+}
+
+/// A labelled input of the find bar; Enter searches.
+pub fn find_field(mut v: ui.View<Event>, s: Styles, field: app.Field) {
+    v.row(field_key(field.id), ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, gap: 6.0 }, |mut v| {
+        v.text("name", field.label, s.soft)
+        if field.kind == .Choice {
+            for i in 0..field.options.len() {
+                radio_item(mut v, s, i, field)
+            }
+        } else {
+            input(mut v, s, field, 280.0)
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, run(.FindNext))
+        }
+    })
+}

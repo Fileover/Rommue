@@ -1,0 +1,383 @@
+/// The Scanner view: one tab per loaded profile, the set list and the ROM list.
+namespace app
+
+pub fn open_profiles(mut state: State, ids: Vec<u64>) needs { std.sys.Fs } {
+    let opened: Option<u64> = .None
+    for id in ids {
+        if tab_index(state, id) is .Some(t) {
+            opened = .Some(t)
+            continue
+        }
+        try {
+            let data: rom.ProfileData = rom.load_profile(state.data_dir, id)?
+            let tab: Tab = Tab { profile: id, data: move data }
+            refresh_tab(state.library, mut tab)
+            state.tabs.push(move tab)
+            opened = .Some(state.tabs.len() - 1)
+        } catch {
+            std.sys.IoError { path, kind } => { report_io(mut state, "Could not load the profile", path, kind) },
+            rom.StoreError { message } => { show_message(mut state, "Could not load the profile", [message]) },
+        }
+    }
+    if opened is .Some(t) {
+        state.tab = t
+        state.view = .Scanner
+    }
+}
+
+pub fn close_tab(mut state: State, t: u64) {
+    if t >= state.tabs.len() {
+        return
+    }
+    let _ = state.tabs.remove(t) catch { _ => Tab { profile: 0, data: rom.ProfileData {} } }
+    if state.tab >= state.tabs.len() && state.tab > 0 {
+        state.tab = state.tabs.len() - (if state.tabs.is_empty() { 0 } else { 1 })
+    }
+}
+
+priv fn is_split(library: rom.Library, profile: u64) -> bool {
+    for p in library.profiles {
+        if p.id == profile {
+            return p.split
+        }
+    }
+    false
+}
+
+/// Marks of a set that has never been scanned: everything missing.
+priv fn blank_marks(dat: rom.Dat, split: bool) -> Vec<str> {
+    let names: Map<str, u64> = rom.game_index(dat)
+    let out: Vec<str> = Vec.new()
+    for g in 0..dat.games.len() {
+        let result: rom.GameResult = rom.GameResult {}
+        for r in rom.required_roms(dat, names, g, split) {
+            result.roms.push(rom.RomResult { rom: r })
+        }
+        out.push(rom.marks_of(dat.games[g], result))
+    }
+    out
+}
+
+/// Recomputes counts and visible rows after the data or a filter changed.
+pub fn refresh_tab(library: rom.Library, mut tab: Tab) {
+    if tab.data.marks.len() != tab.data.dat.games.len() {
+        tab.data.marks = blank_marks(tab.data.dat, is_split(library, tab.profile))
+    }
+    let counts: Vec<rom.SetCounts> = Vec.new()
+    for m in tab.data.marks {
+        counts.push(rom.count_marks(m))
+    }
+    tab.counts = move counts
+    refresh_sets(mut tab)
+}
+
+priv fn set_order(tab: Tab, a: u64, b: u64) -> Ordering {
+    let column: u64 = tab.sort_column ?? 0
+    let games: [rom.Game] = tab.data.dat.games.view_of()
+    let order: Ordering = if column == 1 {
+        text_order(games[a].name, games[b].name)
+    } else if column == 2 {
+        number_order(tab.counts[a].have, tab.counts[b].have)
+    } else if column == 3 {
+        number_order(games[a].total_size(), games[b].total_size())
+    } else if column == 4 {
+        text_order(games[a].clone_of, games[b].clone_of)
+    } else {
+        text_order(games[a].description, games[b].description)
+    }
+    if tab.sort_descending { reversed(order) } else { order }
+}
+
+pub fn refresh_sets(mut tab: Tab) {
+    let visible: Vec<u64> = Vec.new()
+    for g in 0..tab.data.dat.games.len() {
+        let shown: bool = match tab.counts[g].status() {
+            .Complete => tab.show_complete,
+            .Partial => tab.show_partial,
+            .Empty => tab.show_empty,
+        }
+        if shown {
+            visible.push(g)
+        }
+    }
+    visible.sort_by({ a, b => set_order(tab, a, b) })
+    tab.visible = move visible
+    let found: bool = false
+    for row in 0..tab.visible.len() {
+        if tab.visible[row] == tab.game {
+            tab.cursor = row
+            found = true
+        }
+    }
+    if !found {
+        tab.cursor = 0
+        tab.game = if tab.visible.is_empty() { 0 } else { tab.visible[0] }
+    }
+    refresh_roms(mut tab)
+}
+
+pub fn refresh_roms(mut tab: Tab) {
+    let roms: Vec<u64> = Vec.new()
+    if !tab.visible.is_empty() && tab.game < tab.data.dat.games.len() {
+        let marks: str = tab.data.marks[tab.game].clone()
+        for r in 0..tab.data.dat.games[tab.game].roms.len() {
+            let mark: u8 = if r < marks.len() { marks.byte(r) } else { 'M' }
+            let shown: bool = if mark == 'M' { tab.show_missing } else { tab.show_have }
+            if shown {
+                roms.push(r)
+            }
+        }
+    }
+    tab.visible_roms = move roms
+    tab.rom_cursor = 0
+}
+
+pub fn select_set(mut state: State, row: u64) {
+    let t: u64 = state.tab
+    if t >= state.tabs.len() || state.tabs[t].visible.is_empty() {
+        return
+    }
+    let clamped: u64 = std.num.min(row, state.tabs[t].visible.len() - 1)
+    state.tabs[t].cursor = clamped
+    state.tabs[t].game = state.tabs[t].visible[clamped]
+    state.scroll_serial += 1
+    refresh_roms(mut state.tabs[t])
+}
+
+/// Jumps to the next set matching the search text in the chosen scope.
+pub fn find_set(mut state: State, forward: bool) {
+    let t: u64 = state.tab
+    if t >= state.tabs.len() || state.find_set.is_empty() {
+        return
+    }
+    let n: u64 = state.tabs[t].visible.len()
+    for step in 1..=n {
+        let row: u64 = if forward { (state.tabs[t].cursor + step) % n } else { (state.tabs[t].cursor + n - step % n) % n }
+        let g: u64 = state.tabs[t].visible[row]
+        let hit: bool = if state.find_scope == 1 {
+            contains_text(state.tabs[t].data.dat.games[g].name, state.find_set)
+        } else if state.find_scope == 2 {
+            let any: bool = false
+            for r in state.tabs[t].data.dat.games[g].roms {
+                if contains_text(r.name, state.find_set) {
+                    any = true
+                    break
+                }
+            }
+            any
+        } else {
+            contains_text(state.tabs[t].data.dat.games[g].description, state.find_set)
+        }
+        if hit {
+            select_set(mut state, row)
+            return
+        }
+    }
+    state.status = "Not found: ${state.find_set}"
+}
+
+pub fn set_row(state: State, row: u64) -> Row {
+    let t: u64 = state.tab
+    if t >= state.tabs.len() || row >= state.tabs[t].visible.len() {
+        return Row { cells: Vec.new() }
+    }
+    let g: u64 = state.tabs[t].visible[row]
+    build_set_row(state, row, t, state.tabs[t].data.dat.games[g], state.tabs[t].counts[g])
+}
+
+priv fn build_set_row(state: State, row: u64, t: u64, game: rom.Game, counts: rom.SetCounts) -> Row {
+    let scanned: bool = profile_scanned(state, state.tabs[t].profile)
+    let icon: Icon = if !scanned {
+        .FolderGray
+    } else {
+        match counts.status() {
+            .Complete => .FolderGreen,
+            .Partial => .FolderYellow,
+            .Empty => .FolderRed,
+        }
+    }
+    Row {
+        icon,
+        cells: [
+            game.description.clone(),
+            game.name.clone(),
+            "${counts.have}/${counts.total()}",
+            format_size(game.total_size()),
+            game.clone_of.clone(),
+        ],
+        selected: row == state.tabs[t].cursor,
+    }
+}
+
+pub fn rom_row(state: State, row: u64) -> Row {
+    let t: u64 = state.tab
+    if t >= state.tabs.len() || row >= state.tabs[t].visible_roms.len() {
+        return Row { cells: Vec.new() }
+    }
+    let g: u64 = state.tabs[t].game
+    let r: u64 = state.tabs[t].visible_roms[row]
+    build_rom_row(state, row, t, g, r, state.tabs[t].data.dat.games[g].roms[r])
+}
+
+priv fn build_rom_row(state: State, row: u64, t: u64, g: u64, r: u64, item: rom.Rom) -> Row {
+    let marks: str = state.tabs[t].data.marks[g].clone()
+    let mark: u8 = if r < marks.len() { marks.byte(r) } else { 'M' }
+    let icon: Icon = if mark == 'H' {
+        .DotGreen
+    } else if mark == 'F' {
+        .DotYellow
+    } else if mark == '-' {
+        .DotGray
+    } else {
+        .DotRed
+    }
+    Row {
+        icon,
+        cells: [
+            item.name.clone(),
+            if item.has_size { format_size(item.size) } else { "" },
+            rom.ascii_upper(item.crc),
+            item.md5.clone(),
+            item.sha1.clone(),
+        ],
+        selected: row == state.tabs[t].rom_cursor,
+    }
+}
+
+pub fn profile_scanned(state: State, id: u64) -> bool {
+    if profile_index(state, id) is .Some(i) {
+        return !state.library.profiles[i].last_scan.is_empty()
+    }
+    false
+}
+
+priv fn profile_title(state: State, id: u64) -> str {
+    if profile_index(state, id) is .Some(i) {
+        return state.library.profiles[i].description.clone()
+    }
+    ""
+}
+
+pub fn scanner_screen(state: State, mut screen: Screen) {
+    let t: u64 = state.tab
+    let loaded: bool = t < state.tabs.len()
+    let idle: bool = !busy(state)
+    screen.actions = [
+        Button { command: .OpenScanner, label: "Scan", icon: .Scan, enabled: loaded && idle },
+        Button { command: .RebuildFromPath, label: "Rebuild from path", icon: .Rebuild, enabled: loaded && idle },
+        Button { command: .SaveMissingList, label: "Save missing list", icon: .Report, enabled: loaded },
+        Button { command: .SaveFixDat, label: "Save fixDAT", icon: .FixDat, enabled: loaded },
+        Button { command: .SendToBuilder, label: "Send to builder", icon: .Send, enabled: loaded },
+        Button { command: .OpenRomFolder, label: "Open ROM folder", icon: .Folder, enabled: loaded },
+    ]
+    if !loaded {
+        screen.panels = [.Text { lines: ["No profile is loaded.", "Select one in Profiles and press \"Load selected profiles\"."] }]
+        return
+    }
+    screen.rail = [
+        Button { command: .CloseTab, label: "Close tab", icon: .Close, enabled: idle },
+        Button { command: .ToggleComplete, label: "Show complete sets", icon: .FolderGreen, active: state.tabs[t].show_complete },
+        Button { command: .TogglePartial, label: "Show incomplete sets", icon: .FolderYellow, active: state.tabs[t].show_partial },
+        Button { command: .ToggleEmpty, label: "Show missing sets", icon: .FolderRed, active: state.tabs[t].show_empty },
+        Button { command: .ToggleHaveRoms, label: "Show available ROMs", icon: .DotGreen, active: state.tabs[t].show_have },
+        Button { command: .ToggleMissingRoms, label: "Show missing ROMs", icon: .DotRed, active: state.tabs[t].show_missing },
+    ]
+    let titles: Vec<str> = Vec.new()
+    for tab in state.tabs {
+        titles.push(profile_title(state, tab.profile))
+    }
+    let green: u64 = 0
+    let yellow: u64 = 0
+    let red: u64 = 0
+    let have: u64 = 0
+    let missing: u64 = 0
+    for c in state.tabs[t].counts {
+        match c.status() {
+            .Complete => { green += 1 },
+            .Partial => { yellow += 1 },
+            .Empty => { red += 1 },
+        }
+        have += c.have
+        missing += c.missing + c.fixable
+    }
+    let shown: u64 = state.tabs[t].visible.len()
+    let total: u64 = state.tabs[t].data.dat.games.len()
+    let heading: str = if shown > 0 { state.tabs[t].data.dat.games[state.tabs[t].game].description.clone() } else { "" }
+    let rom_heading: str = if shown > 0 { state.tabs[t].data.dat.games[state.tabs[t].game].name.clone() } else { "" }
+    let have_here: u64 = 0
+    let missing_here: u64 = 0
+    if shown > 0 {
+        let c: rom.SetCounts = state.tabs[t].counts[state.tabs[t].game]
+        have_here = c.have
+        missing_here = c.missing + c.fixable
+    }
+    screen.panels = [
+        .FindBar {
+            fields: [
+                Field { id: .FindScope, label: "Find:", kind: .Choice, value: find_scopes()[state.find_scope].clone(), options: find_scopes() },
+                Field { id: .Find, label: "", kind: .Text, value: state.find_set.clone() },
+            ],
+            buttons: [
+                Button { command: .FindNext, label: "Find next", icon: .Down },
+                Button { command: .FindPrevious, label: "Find previous", icon: .Up },
+            ],
+        },
+        .Tabs { titles: move titles, current: t },
+        .Heading { text: move heading },
+        .Grid {
+            table: Table {
+                id: .Sets,
+                columns: [
+                    Column { title: "Description", width: 360 },
+                    Column { title: "Folder", width: 200 },
+                    Column { title: "Have files", width: 90, align: .Right },
+                    Column { title: "Total size", width: 100, align: .Right },
+                    Column { title: "Clone of", width: 160 },
+                ],
+                rows: shown,
+                cursor: if shown == 0 { .None } else { .Some(state.tabs[t].cursor) },
+                cursor_serial: state.scroll_serial,
+                sort_column: state.tabs[t].sort_column,
+                sort_descending: state.tabs[t].sort_descending,
+            },
+            weight: 3,
+            height: 0,
+        },
+        .Counters {
+            items: [
+                Counter { icon: .FolderGreen, text: four_digits(green) },
+                Counter { icon: .FolderYellow, text: four_digits(yellow) },
+                Counter { icon: .FolderRed, text: four_digits(red) },
+            ],
+            notes: ["Selected 1", "Showing ${four_digits(shown)}/${four_digits(total)}", "ROMs ${group_digits(have)} available, ${group_digits(missing)} missing"],
+        },
+        .Heading { text: move rom_heading },
+        .Grid {
+            table: Table {
+                id: .Roms,
+                columns: [
+                    Column { title: "Filename", width: 260 },
+                    Column { title: "Size", width: 100, align: .Right },
+                    Column { title: "CRC32", width: 90 },
+                    Column { title: "MD5", width: 270 },
+                    Column { title: "SHA-1", width: 330 },
+                ],
+                rows: state.tabs[t].visible_roms.len(),
+                cursor: if state.tabs[t].visible_roms.is_empty() { .None } else { .Some(state.tabs[t].rom_cursor) },
+            },
+            weight: 2,
+            height: 0,
+        },
+        .Counters {
+            items: [
+                Counter { icon: .DotGreen, text: four_digits(have_here) },
+                Counter { icon: .DotRed, text: four_digits(missing_here) },
+            ],
+            notes: Vec.new(),
+        },
+    ]
+}
+
+pub fn find_scopes() -> Vec<str> {
+    ["Description", "Folder", "Filename"]
+}

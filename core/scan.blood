@@ -1,0 +1,219 @@
+/// The scanner: reads every container one step at a time, so a UI stays responsive.
+namespace rom
+
+@derive(Copy)
+pub struct ScanOptions {
+    pub force_md5: bool = false
+    pub force_sha1: bool = false
+}
+
+pub fn ScanOptions.plan(o: ScanOptions) -> HashPlan {
+    HashPlan { md5: o.force_md5, sha1: o.force_sha1 }
+}
+
+/// Adds the digests a DAT needs when it has entries without CRC-32.
+pub fn required_options(dat: Dat, options: ScanOptions) -> ScanOptions {
+    let out: ScanOptions = options
+    for g in dat.games {
+        for r in g.roms {
+            if r.crc.is_empty() {
+                if !r.sha1.is_empty() {
+                    out.force_sha1 = true
+                } else if !r.md5.is_empty() {
+                    out.force_md5 = true
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A file being hashed across several steps.
+pub struct FileHash {
+    pub path: str
+    pub offset: u64
+    pub length: u64
+    hasher: Hasher
+}
+
+pub fn FileHash.start(path: str, plan: HashPlan) -> FileHash needs { std.sys.Fs } fails { std.sys.IoError } {
+    let info: std.sys.Stat = std.sys.Fs.stat(path)?
+    FileHash { path: path.clone(), offset: 0, length: info.len, hasher: Hasher.new(plan) }
+}
+
+/// Hashes up to `budget` more bytes; returns the digests once the file is complete.
+pub fn FileHash.step(mut f: FileHash, budget: u64) -> Option<Digests> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let remaining: u64 = f.length - f.offset
+    let want: u64 = std.num.min(remaining, budget)
+    if want > 0 {
+        let fd: std.os.Fd = std.sys.Fs.open(f.path, std.sys.OpenHow.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let chunk: std.bytes.Bytes = std.bytes.Bytes.with_capacity(std.num.min(want, 1_048_576))
+        let done: u64 = 0
+        while done < want {
+            chunk.clear()
+            let got: u64 = std.sys.Fs.read_at(fd, f.offset, std.num.min(want - done, 1_048_576), mut chunk)?
+            if got == 0 {
+                // The file shrank while being read: finish with what was there.
+                f.length = f.offset
+                break
+            }
+            f.hasher.update(chunk.view_of())
+            f.offset += got
+            done += got
+        }
+    }
+    if f.offset >= f.length {
+        let finished: Hasher = std.mem.replace(mut f.hasher, Hasher.new(HashPlan {}))
+        return .Some(finished.finish())
+    }
+    .None
+}
+
+pub fn hash_file(path: str, plan: HashPlan) -> Digests needs { std.sys.Fs } fails { std.sys.IoError } {
+    let job: FileHash = FileHash.start(path, plan)?
+    while true {
+        if job.step(8_388_608)? is .Some(d) {
+            return d.clone()
+        }
+    }
+    Digests {}
+}
+
+priv fn entry_of(name: str, d: Digests) -> Entry {
+    Entry { name: name.clone(), size: d.size, crc: d.crc.clone(), md5: d.md5.clone(), sha1: d.sha1.clone() }
+}
+
+pub struct ScanJob {
+    pub containers: Vec<Container> = Vec.new()
+    /// Index of the container being read.
+    pub next: u64 = 0
+    pub options: ScanOptions = ScanOptions {}
+    pub seven_zip: str = ""
+    /// What is being read right now, for the progress display.
+    pub current: str = ""
+    pub current_percent: u64 = 0
+    folder_files: Vec<str> = Vec.new()
+    folder_next: u64 = 0
+    folder_open: bool = false
+    file: Option<FileHash> = Option.None
+}
+
+pub fn ScanJob.new(move containers: Vec<Container>, options: ScanOptions, seven_zip: str) -> ScanJob {
+    ScanJob { containers, options, seven_zip: seven_zip.clone() }
+}
+
+pub fn ScanJob.is_done(job: ScanJob) -> bool {
+    job.next >= job.containers.len()
+}
+
+pub fn ScanJob.percent(job: ScanJob) -> u64 {
+    if job.containers.is_empty() {
+        return 100
+    }
+    job.next * 100 / job.containers.len()
+}
+
+priv fn advance(mut job: ScanJob) {
+    job.next += 1
+    job.folder_open = false
+    job.folder_files = Vec.new()
+    job.folder_next = 0
+    job.file = .None
+    job.current_percent = 0
+}
+
+/// Extracts an archive to a scratch folder and hashes every file (needed for MD5/SHA-1).
+priv fn read_deep(c: Container, plan: HashPlan, seven_zip: str) -> Vec<Entry> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, ArchiveError } {
+    let temp: str = join_path(join_path(c.root, TEMP_DIR), "scan")
+    if std.sys.Fs.exists(temp)? {
+        std.sys.Fs.remove_tree(temp)?
+    }
+    std.sys.Fs.make_dir_all(temp)?
+    extract_archive(seven_zip, c.path, temp)?
+    let entries: Vec<Entry> = Vec.new()
+    for name in walk_files(temp)? {
+        let digests: Digests = hash_file(join_path(temp, name), plan)?
+        entries.push(entry_of(name, digests))
+    }
+    std.sys.Fs.remove_tree(join_path(c.root, TEMP_DIR))?
+    entries
+}
+
+priv fn read_archive(mut job: ScanJob) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, ArchiveError, ZipError } {
+    let i: u64 = job.next
+    let plan: HashPlan = job.options.plan()
+    let entries: Vec<Entry> = Vec.new()
+    if plan.md5 || plan.sha1 {
+        entries = read_deep(job.containers[i], plan, job.seven_zip)?
+    } else if job.containers[i].kind == .Zip {
+        entries = list_zip(job.containers[i].path)?
+    } else {
+        entries = list_archive(job.seven_zip, job.containers[i].path)?
+    }
+    job.containers[i].entries = move entries
+}
+
+/// Hashes the next chunk of a loose file or of the current file of a folder.
+/// Returns true when the whole container has been read.
+priv fn read_plain(mut job: ScanJob, budget: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let i: u64 = job.next
+    let is_folder: bool = job.containers[i].kind == .Folder
+    if is_folder && !job.folder_open {
+        job.folder_files = walk_files(job.containers[i].path)?
+        job.folder_next = 0
+        job.folder_open = true
+    }
+    if is_folder && job.folder_next >= job.folder_files.len() {
+        return true
+    }
+    let name: str = if is_folder { job.folder_files[job.folder_next].clone() } else { base_name(job.containers[i].path) }
+    if job.file.is_none() {
+        let path: str = if is_folder { join_path(job.containers[i].path, name) } else { job.containers[i].path.clone() }
+        job.file = .Some(FileHash.start(path, job.options.plan())?)
+    }
+    let finished: Option<Digests> = .None
+    if job.file is .Some(mut_file) {
+        let f: FileHash = std.mem.replace(mut job.file, .None) ?? FileHash { path: "", offset: 0, length: 0, hasher: Hasher.new(HashPlan {}) }
+        finished = f.step(budget)?
+        if finished.is_none() {
+            job.current_percent = if f.length == 0 { 100 } else { f.offset * 100 / f.length }
+            job.file = .Some(move f)
+        }
+    }
+    if finished is .Some(d) {
+        job.containers[i].entries.push(entry_of(name, d))
+        if is_folder {
+            job.folder_next += 1
+            return job.folder_next >= job.folder_files.len()
+        }
+        return true
+    }
+    false
+}
+
+/// Does one bounded unit of work. Returns true when every container has been read.
+/// A container that cannot be read keeps its error and does not stop the scan.
+pub fn ScanJob.step(mut job: ScanJob) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if job.is_done() {
+        return true
+    }
+    let i: u64 = job.next
+    job.current = base_name(job.containers[i].path)
+    let complete: bool = true
+    try {
+        if job.containers[i].kind.is_archive() {
+            read_archive(mut job)?
+        } else {
+            complete = read_plain(mut job, 8_388_608)?
+        }
+    } catch {
+        std.sys.IoError { path, kind } => { job.containers[i].error = "Cannot read: $path ($kind)" },
+        ArchiveError { message } => { job.containers[i].error = message.clone() },
+        ZipError { message } => { job.containers[i].error = message.clone() },
+    }
+    if complete || !job.containers[i].error.is_empty() {
+        advance(mut job)
+    }
+    job.is_done()
+}

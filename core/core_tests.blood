@@ -1,0 +1,107 @@
+namespace rom
+
+test "crc32 continues across chunks" {
+    let whole: Digests = hash_bytes(b"123456789", HashPlan {})
+    assert whole.crc == "cbf43926"
+    let h: Hasher = Hasher.new(HashPlan { md5: true, sha1: true })
+    h.update(b"1234")
+    h.update(b"56789")
+    let split: Digests = h.finish()
+    assert split.crc == "cbf43926"
+    assert split.size == 9
+    assert split.md5 == "25f9e794323b453885f5181f1b624d0b"
+    assert split.sha1 == "f7c3bc1d808e04732adf679965ccc34ca7ae3441"
+}
+
+test "md5 handles block boundaries" {
+    let data: Vec<u8> = Vec.filled(1000, 'a')
+    let one: Md5 = Md5.new()
+    one.update(data)
+    let many: Md5 = Md5.new()
+    many.update(data[0..1])
+    many.update(data[1..64])
+    many.update(data[64..128])
+    many.update(data[128..1000])
+    assert std.enc.hex_str(one.finish()) == std.enc.hex_str(many.finish())
+}
+
+test "names that escape the set are rejected" {
+    assert clean_rom_name("../evil.bin") is .None
+    assert clean_rom_name("C:\\evil.bin") is .None
+    assert clean_rom_name("/etc/passwd") is .None
+    assert clean_rom_name("con.bin") is .None
+    assert clean_rom_name("sub\\ok.bin") is .Some(_)
+    assert !safe_set_name("a/b")
+    assert safe_set_name("Art of Fighting 3 (USA)")
+}
+
+test "logiqx xml is parsed" {
+    let text: str = r#"<?xml version="1.0"?>
+<datafile>
+  <header><name>Test</name><description>Test &amp; Co</description><version>1</version></header>
+  <game name="aof3" romof="neogeo">
+    <description>Art of Fighting 3</description>
+    <rom name="096-c1.c1" crc="F17B8D89"/>
+    <rom name="sfix.sfix" size="131072" crc="c2ea0cfd" merge="sfix.sfix"/>
+    <rom name="missing.bin" status="nodump"/>
+    <rom name="../x" crc="00000000"/>
+  </game>
+  <game name="empty"><description>no roms</description></game>
+</datafile>"#
+    let notes: ImportNotes = ImportNotes {}
+    let dat: Dat = parse_dat(std.bytes.of_str(text), mut notes)?
+    assert dat.name == "Test"
+    assert dat.description == "Test & Co"
+    assert dat.games.len() == 1
+    assert dat.games[0].rom_of == "neogeo"
+    assert dat.games[0].roms.len() == 2
+    assert dat.games[0].roms[0].crc == "f17b8d89"
+    assert !dat.games[0].roms[0].has_size
+    assert dat.games[0].roms[1].size == 131072
+    assert notes.no_dump == 1
+    assert notes.unsafe_names == 1
+}
+
+test "software lists are parsed" {
+    let text: str = r#"<softwarelist name="neogeo" description="Neo Geo carts">
+<software name="kof" cloneof="kofx"><description>KOF</description>
+<part name="cart"><dataarea name="p" size="0x100"><rom name="p1.bin" size="0x100" crc="1a2b" sha1="da39a3ee5e6b4b0d3255bfef95601890afd80709"/>
+<rom size="0x100" offset="0x100" loadflag="continue"/></dataarea></part></software></softwarelist>"#
+    let notes: ImportNotes = ImportNotes {}
+    let dat: Dat = parse_dat(std.bytes.of_str(text), mut notes)?
+    assert dat.name == "neogeo"
+    assert dat.games[0].clone_of == "kofx"
+    assert dat.games[0].roms.len() == 1
+    assert dat.games[0].roms[0].size == 256
+    assert dat.games[0].roms[0].crc == "00001a2b"
+}
+
+test "clrmamepro dats are parsed" {
+    let text: str = """
+        clrmamepro (
+            name "Old"
+            version 2
+        )
+        game (
+            name "x"
+            description "X game"
+            rom ( name "x.gb" size 32768 crc 0123ABCD md5 d41d8cd98f00b204e9800998ecf8427e )
+            rom ( name "y.gb" size 1 crc 1 flags nodump )
+            disk ( name "cd" sha1 0 )
+        )
+        """
+    let notes: ImportNotes = ImportNotes {}
+    let dat: Dat = parse_dat(std.bytes.of_str(text), mut notes)?
+    assert dat.name == "Old"
+    assert dat.games[0].description == "X game"
+    assert dat.games[0].roms.len() == 1
+    assert dat.games[0].roms[0].crc == "0123abcd"
+    assert notes.no_dump == 1
+    assert notes.disks == 1
+}
+
+test "log paths start at the ROM folder" {
+    assert shown_path("/data/roms/neogeo", "/data/roms/neogeo/kof95.7z") == "neogeo/kof95.7z"
+    assert shown_path("/data/roms/neogeo", "/data/roms/neogeo-old/kof95.7z") == "/data/roms/neogeo-old/kof95.7z"
+    assert shown_path("", "/kof95.7z") == "/kof95.7z"
+}

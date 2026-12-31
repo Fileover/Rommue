@@ -1,0 +1,192 @@
+/// Application state and what every view shares.
+namespace app
+
+pub const ALL_FOLDERS: u64 = 18_446_744_073_709_551_615
+
+@derive(Copy, Eq)
+pub enum DialogKind {
+    None
+    Scan
+    Settings
+    Properties
+    NewFolder
+    ConfirmRemove
+    Message
+    Help
+    PathInput
+}
+
+/// A profile opened in the scanner.
+pub struct Tab {
+    pub profile: u64
+    pub data: rom.ProfileData
+    /// What the last scan of this session saw; fixing needs it.
+    pub containers: Vec<rom.Container> = Vec.new()
+    pub result: Option<rom.ScanResult> = Option.None
+    /// Game indices shown in the set list.
+    pub visible: Vec<u64> = Vec.new()
+    pub counts: Vec<rom.SetCounts> = Vec.new()
+    /// Game index of the selected set.
+    pub game: u64 = 0
+    pub cursor: u64 = 0
+    pub visible_roms: Vec<u64> = Vec.new()
+    pub rom_cursor: u64 = 0
+    pub sort_column: Option<u64> = Option.None
+    pub sort_descending: bool = false
+    pub show_complete: bool = true
+    pub show_partial: bool = true
+    pub show_empty: bool = true
+    pub show_have: bool = true
+    pub show_missing: bool = true
+}
+
+pub struct ScanRun {
+    pub profile: u64
+    pub job: rom.ScanJob
+    /// Profiles still to be batch scanned.
+    pub queue: Vec<u64> = Vec.new()
+}
+
+/// Contents of the scan window.
+pub struct ScanDialog {
+    pub show_log: bool = false
+    pub log: Vec<rom.LogLine> = Vec.new()
+    pub plan: Option<rom.FixPlan> = Option.None
+    pub action: str = ""
+    /// "Rebuild from path" folders: read, never modified.
+    pub sources: Vec<str> = Vec.new()
+    pub directory_cursor: u64 = 0
+    pub log_cursor: u64 = 0
+}
+
+pub struct Builder {
+    pub containers: Vec<rom.Container> = Vec.new()
+    pub dat: rom.Dat = rom.Dat {}
+    pub name: str = ""
+    pub description: str = ""
+    pub category: str = ""
+    pub version: str = ""
+    pub author: str = ""
+    pub md5: bool = true
+    pub sha1: bool = true
+    pub set_cursor: u64 = 0
+    pub rom_cursor: u64 = 0
+}
+
+pub struct State {
+    pub data_dir: str
+    pub library: rom.Library
+    pub view: View = .Profiles
+    pub status: str = "Ready"
+
+    // Profiles view
+    pub folder: u64 = ALL_FOLDERS
+    /// Indices into library.profiles, filtered and sorted.
+    pub rows: Vec<u64> = Vec.new()
+    pub selected: Vec<u64> = Vec.new()
+    pub cursor: u64 = 0
+    pub scroll_serial: u64 = 0
+    pub sort_column: Option<u64> = Option.None
+    pub sort_descending: bool = false
+    pub find: str = ""
+
+    // Scanner view
+    pub tabs: Vec<Tab> = Vec.new()
+    pub tab: u64 = 0
+    pub find_scope: u64 = 0
+    pub find_set: str = ""
+
+    pub builder: Builder = Builder {}
+
+    // Dialogs
+    pub dialog: DialogKind = .None
+    /// The dialog a message or path prompt returns to.
+    pub dialog_below: DialogKind = .None
+    pub message_title: str = ""
+    pub message_lines: Vec<str> = Vec.new()
+    pub input: str = ""
+    pub input_purpose: Purpose = .ImportDat
+    pub settings_category: u64 = 0
+    pub draft: rom.Settings = rom.Settings {}
+    /// File name proposed by the last save prompt.
+    pub suggested: str = ""
+    pub draft_profile: rom.ProfileInfo = rom.ProfileInfo { id: 0 }
+    pub detected_seven_zip: str = ""
+    pub scan_dialog: ScanDialog = ScanDialog {}
+
+    // Running work
+    pub scan: Option<ScanRun> = Option.None
+    pub fix: Option<rom.FixJob> = Option.None
+    pub hashing: Option<rom.ScanJob> = Option.None
+
+    pub menu_table: Option<TableId> = Option.None
+    pub effects: Vec<Effect> = Vec.new()
+}
+
+/// Opens the library in `data_dir` (see `rom.resolve_data_dir`).
+pub fn new_state(data_dir: str) -> State needs { std.sys.Fs } {
+    let state: State = State { data_dir: data_dir.clone(), library: rom.Library {} }
+    try {
+        state.library = rom.load_library(data_dir)?
+    } catch {
+        std.sys.IoError { path, kind } => { show_message(mut state, "Could not open the library", ["$path ($kind)"]) },
+        rom.StoreError { message } => { show_message(mut state, "Could not open the library", [message]) },
+    }
+    refresh_profile_rows(mut state)
+    state
+}
+
+pub fn busy(state: State) -> bool {
+    state.scan.is_some() || state.fix.is_some() || state.hashing.is_some()
+}
+
+pub fn take_effects(mut state: State) -> Vec<Effect> {
+    std.mem.replace(mut state.effects, Vec.new())
+}
+
+pub fn show_message(mut state: State, title: str, move lines: Vec<str>) {
+    if state.dialog != .Message {
+        state.dialog_below = state.dialog
+    }
+    state.dialog = .Message
+    state.message_title = title.clone()
+    state.message_lines = move lines
+}
+
+pub fn report_io(mut state: State, title: str, path: str, kind: std.sys.IoKind) {
+    show_message(mut state, title, ["$path ($kind)"])
+}
+
+pub fn save_library(mut state: State) needs { std.sys.Fs } {
+    try {
+        rom.save_library(state.data_dir, state.library)?
+    } catch {
+        std.sys.IoError { path, kind } => { report_io(mut state, "Could not save the library", path, kind) },
+    }
+}
+
+pub fn backup_folder(state: State) -> str {
+    if state.library.settings.backup_dir.is_empty() {
+        rom.join_path(state.data_dir, "backup")
+    } else {
+        state.library.settings.backup_dir.clone()
+    }
+}
+
+pub fn profile_index(state: State, id: u64) -> Option<u64> {
+    for i in 0..state.library.profiles.len() {
+        if state.library.profiles[i].id == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn tab_index(state: State, profile: u64) -> Option<u64> {
+    for i in 0..state.tabs.len() {
+        if state.tabs[i].profile == profile {
+            return .Some(i)
+        }
+    }
+    .None
+}

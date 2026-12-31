@@ -1,0 +1,148 @@
+/// Builds DATs from files on disk and writes DATs and missing reports.
+namespace rom
+
+/// Turns scanned containers into a DAT: one set per container name.
+pub fn build_dat(containers: Vec<Container>, move header: Dat) -> Dat {
+    let dat: Dat = header
+    dat.games = Vec.new()
+    let by_name: Map<str, u64> = Map.new()
+    for c in containers {
+        if c.entries.is_empty() {
+            continue
+        }
+        let key: str = ascii_lower(c.set_name)
+        let g: u64 = 0
+        if by_name.lookup(key.clone()) is .Some(found) {
+            g = found
+        } else {
+            g = dat.games.len()
+            by_name.insert(move key, g)
+            dat.games.push(Game { name: c.set_name.clone(), description: c.set_name.clone() })
+        }
+        for e in c.entries {
+            let name: str = e.name.clone()
+            dat.games[g].roms.push(Rom { name: move name, size: e.size, crc: e.crc.clone(), md5: e.md5.clone(), sha1: e.sha1.clone() })
+        }
+    }
+    dat
+}
+
+priv fn attribute(mut out: std.bytes.Bytes, name: str, value: str) {
+    out.push_str(" ")
+    out.push_str(name)
+    out.push_str("=\"")
+    xml.escape_attr(mut out, value)
+    out.push_str("\"")
+}
+
+priv fn element(mut out: std.bytes.Bytes, indent: str, name: str, value: str) {
+    if value.is_empty() {
+        return
+    }
+    out.push_str("$indent<$name>")
+    xml.escape_text(mut out, value)
+    out.push_str("</$name>\n")
+}
+
+/// Writes a Logiqx XML DAT.
+pub fn write_logiqx(dat: Dat) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push_str("<!DOCTYPE datafile PUBLIC \"-//Logiqx//DTD ROM Management Datafile//EN\" \"http://www.logiqx.com/Dats/datafile.dtd\">\n")
+    out.push_str("<datafile>\n\t<header>\n")
+    element(mut out, "\t\t", "name", dat.name)
+    element(mut out, "\t\t", "description", dat.description)
+    element(mut out, "\t\t", "category", dat.category)
+    element(mut out, "\t\t", "version", dat.version)
+    element(mut out, "\t\t", "author", dat.author)
+    out.push_str("\t</header>\n")
+    for g in dat.games {
+        out.push_str("\t<game")
+        attribute(mut out, "name", g.name)
+        if !g.clone_of.is_empty() {
+            attribute(mut out, "cloneof", g.clone_of)
+        }
+        if !g.rom_of.is_empty() {
+            attribute(mut out, "romof", g.rom_of)
+        }
+        if g.is_bios {
+            attribute(mut out, "isbios", "yes")
+        }
+        out.push_str(">\n")
+        element(mut out, "\t\t", "description", g.description)
+        for r in g.roms {
+            out.push_str("\t\t<rom")
+            attribute(mut out, "name", r.name)
+            if r.has_size {
+                out.push_str(" size=\"")
+                out.push_u64(r.size)
+                out.push_str("\"")
+            }
+            if !r.crc.is_empty() {
+                attribute(mut out, "crc", r.crc)
+            }
+            if !r.md5.is_empty() {
+                attribute(mut out, "md5", r.md5)
+            }
+            if !r.sha1.is_empty() {
+                attribute(mut out, "sha1", r.sha1)
+            }
+            if !r.merge.is_empty() {
+                attribute(mut out, "merge", r.merge)
+            }
+            out.push_str("/>\n")
+        }
+        out.push_str("\t</game>\n")
+    }
+    out.push_str("</datafile>\n")
+    out.to_str() ?? ""
+}
+
+/// A DAT holding only the missing ROMs ("fixDAT").
+pub fn missing_dat(dat: Dat, marks: Vec<str>) -> Dat {
+    let out: Dat = Dat { name: "fix_${dat.name}", description: "fix_${dat.description}", version: dat.version.clone(), author: "Rommue", category: dat.category.clone() }
+    for g in 0..dat.games.len() {
+        if g >= marks.len() {
+            break
+        }
+        let game: Game = Game {
+            name: dat.games[g].name.clone(),
+            description: dat.games[g].description.clone(),
+            clone_of: dat.games[g].clone_of.clone(),
+            rom_of: dat.games[g].rom_of.clone(),
+            is_bios: dat.games[g].is_bios,
+        }
+        for r in 0..dat.games[g].roms.len() {
+            if r < marks[g].len() && marks[g].byte(r) == 'M' {
+                game.roms.push(dat.games[g].roms[r].clone())
+            }
+        }
+        if !game.roms.is_empty() {
+            out.games.push(move game)
+        }
+    }
+    out
+}
+
+/// A plain text list of what is missing.
+pub fn missing_report(dat: Dat, marks: Vec<str>) -> str {
+    let missing: Dat = missing_dat(dat, marks)
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("Missing list: ${dat.description}\n")
+    out.push_str("Sets with missing ROMs: ${missing.games.len()}\n")
+    out.push_str("Missing ROMs: ${missing.rom_count()}\n")
+    for g in missing.games {
+        out.push_str("\n${g.description} [${g.name}]\n")
+        for r in g.roms {
+            out.push_str("    ${r.name}")
+            if !r.crc.is_empty() {
+                out.push_str("  CRC32: ${r.crc}")
+            }
+            if r.has_size {
+                out.push_str("  Size: ${r.size}")
+            }
+            out.push_str("\n")
+        }
+    }
+    out.to_str() ?? ""
+}

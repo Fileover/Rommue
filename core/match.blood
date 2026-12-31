@@ -1,0 +1,334 @@
+/// Matches the entries found on disk against the sets of a DAT.
+namespace rom
+
+@derive(Copy, Eq)
+pub enum RomState {
+    Missing
+    Have
+    /// The content exists, but under the wrong name or in the wrong container.
+    Fixable
+}
+
+/// An entry of a container.
+@derive(Copy, Eq)
+pub struct Loc {
+    pub c: u64 = 0
+    pub e: u64 = 0
+}
+
+fn loc_key(l: Loc) -> u64 {
+    (l.c << 32) | l.e
+}
+
+pub struct RomResult {
+    /// Index in the set's ROM list.
+    pub rom: u64
+    pub state: RomState = .Missing
+    /// Where the content is; meaningful unless the state is Missing.
+    pub loc: Loc = Loc {}
+}
+
+pub struct GameResult {
+    /// The ROMs the set must hold itself (merged ROMs are left out in split mode).
+    pub roms: Vec<RomResult> = Vec.new()
+    /// The container that stands for this set.
+    pub target: Option<u64> = Option.None
+    /// The target holds files the set does not need.
+    pub dirty: bool = false
+}
+
+pub struct ScanResult {
+    pub games: Vec<GameResult> = Vec.new()
+    /// Entries that no set needs where they are.
+    pub unneeded: Vec<Loc> = Vec.new()
+}
+
+priv struct Index {
+    by_crc: Map<str, Vec<Loc>>
+    by_sha1: Map<str, Vec<Loc>>
+    by_md5: Map<str, Vec<Loc>>
+    by_name: Map<str, Vec<Loc>>
+}
+
+priv fn build_index(containers: Vec<Container>) -> Index {
+    let index: Index = Index { by_crc: Map.new(), by_sha1: Map.new(), by_md5: Map.new(), by_name: Map.new() }
+    for c in 0..containers.len() {
+        for e in 0..containers[c].entries.len() {
+            let loc: Loc = Loc { c, e }
+            let crc: str = containers[c].entries[e].crc.clone()
+            if !crc.is_empty() {
+                index.by_crc.push_entry(move crc, loc)
+            }
+            let sha1: str = containers[c].entries[e].sha1.clone()
+            if !sha1.is_empty() {
+                index.by_sha1.push_entry(move sha1, loc)
+            }
+            let md5: str = containers[c].entries[e].md5.clone()
+            if !md5.is_empty() {
+                index.by_md5.push_entry(move md5, loc)
+            }
+            index.by_name.push_entry(ascii_lower(containers[c].entries[e].name), loc)
+        }
+    }
+    index
+}
+
+/// Whether the file found on disk is the ROM the DAT describes.
+pub fn matches_rom(rom: Rom, e: Entry) -> bool {
+    if rom.has_size && e.size != rom.size {
+        return false
+    }
+    let md5_ok: bool = rom.md5.is_empty() || e.md5.is_empty() || e.md5 == rom.md5
+    let sha1_ok: bool = rom.sha1.is_empty() || e.sha1.is_empty() || e.sha1 == rom.sha1
+    if !rom.crc.is_empty() {
+        e.crc == rom.crc && md5_ok && sha1_ok
+    } else if !rom.sha1.is_empty() {
+        e.sha1 == rom.sha1
+    } else if !rom.md5.is_empty() {
+        e.md5 == rom.md5
+    } else {
+        rom.has_size && ascii_lower(e.name) == ascii_lower(rom.name)
+    }
+}
+
+priv fn candidates(index: Index, rom: Rom) -> Vec<Loc> {
+    let found: Vec<Loc> = Vec.new()
+    let source: Option<view Vec<Loc>> = if !rom.crc.is_empty() {
+        index.by_crc.get_view_str(rom.crc)
+    } else if !rom.sha1.is_empty() {
+        index.by_sha1.get_view_str(rom.sha1)
+    } else if !rom.md5.is_empty() {
+        index.by_md5.get_view_str(rom.md5)
+    } else {
+        index.by_name.get_view_str(ascii_lower(rom.name))
+    }
+    if source is .Some(list) {
+        for l in list {
+            found.push(l)
+        }
+    }
+    found
+}
+
+pub fn game_index(dat: Dat) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for i in 0..dat.games.len() {
+        out.insert(ascii_lower(dat.games[i].name), i)
+    }
+    out
+}
+
+/// The ROMs a set must hold itself. In split mode a ROM merged with one of the parent or BIOS
+/// set is left to that set.
+pub fn required_roms(dat: Dat, names: Map<str, u64>, g: u64, split: bool) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    let parent: Option<u64> = .None
+    if split {
+        let parent_name: str = if dat.games[g].rom_of.is_empty() { dat.games[g].clone_of.clone() } else { dat.games[g].rom_of.clone() }
+        if !parent_name.is_empty() {
+            parent = names.lookup(ascii_lower(parent_name))
+        }
+    }
+    for r in 0..dat.games[g].roms.len() {
+        let inherited: bool = false
+        if parent is .Some(p) {
+            if p != g && !dat.games[g].roms[r].merge.is_empty() {
+                let wanted: str = ascii_lower(dat.games[g].roms[r].merge)
+                for other in dat.games[p].roms {
+                    if ascii_lower(other.name) == wanted {
+                        inherited = true
+                        break
+                    }
+                }
+            }
+        }
+        if !inherited {
+            out.push(r)
+        }
+    }
+    out
+}
+
+priv fn exact_names(game: Game, required: Vec<u64>, c: Container) -> u64 {
+    let names: Set<str> = Set.new()
+    for e in c.entries {
+        names.insert(ascii_lower(e.name))
+    }
+    let n: u64 = 0
+    for r in required {
+        if names.contains(ascii_lower(game.roms[r].name)) {
+            n += 1
+        }
+    }
+    n
+}
+
+/// The container standing for a set: the one named after it, or the loose file of a
+/// single-ROM set named like the ROM.
+priv fn choose_target(game: Game, required: Vec<u64>, containers: Vec<Container>, by_set: Map<str, Vec<u64>>, by_file: Map<str, u64>) -> Option<u64> {
+    let best: Option<u64> = .None
+    let best_score: u64 = 0
+    if by_set.get_view_str(ascii_lower(game.name)) is .Some(list) {
+        for c in list {
+            let score: u64 = exact_names(game, required, containers[c]) * 2 + 1
+            let bonus: u64 = if containers[c].kind.is_archive() { 1 } else { 0 }
+            if best.is_none() || score + bonus > best_score {
+                best = .Some(c)
+                best_score = score + bonus
+            }
+        }
+    }
+    if best.is_none() && required.len() == 1 {
+        best = by_file.lookup(ascii_lower(game.roms[required[0]].name))
+    }
+    best
+}
+
+/// Computes the state of every ROM of every set.
+pub fn resolve(dat: Dat, containers: Vec<Container>, split: bool) -> ScanResult {
+    let index: Index = build_index(containers)
+    let names: Map<str, u64> = game_index(dat)
+    let by_set: Map<str, Vec<u64>> = Map.new()
+    let by_file: Map<str, u64> = Map.new()
+    for c in 0..containers.len() {
+        if containers[c].source_only {
+            continue
+        }
+        by_set.push_entry(ascii_lower(containers[c].set_name), c)
+        if containers[c].kind == .Loose {
+            by_file.insert(ascii_lower(base_name(containers[c].path)), c)
+        }
+    }
+    let result: ScanResult = ScanResult {}
+    let targets: Set<u64> = Set.new()
+    let used: Set<u64> = Set.new()
+    let claimed: Set<u64> = Set.new()
+    let known: Set<u64> = Set.new()
+    for g in 0..dat.games.len() {
+        let required: Vec<u64> = required_roms(dat, names, g, split)
+        let game_result: GameResult = GameResult {}
+        game_result.target = choose_target(dat.games[g], required, containers, by_set, by_file)
+        for r in required {
+            let item: RomResult = RomResult { rom: r }
+            let best: u64 = 0
+            for l in candidates(index, dat.games[g].roms[r]) {
+                if !matches_rom(dat.games[g].roms[r], containers[l.c].entries[l.e]) {
+                    continue
+                }
+                known.insert(loc_key(l))
+                let inside: bool = if game_result.target is .Some(t) { t == l.c } else { false }
+                let rank: u64 = if containers[l.c].entries[l.e].name == dat.games[g].roms[r].name {
+                    if inside { 5 } else { 2 }
+                } else if ascii_lower(containers[l.c].entries[l.e].name) == ascii_lower(dat.games[g].roms[r].name) {
+                    if inside { 4 } else { 2 }
+                } else {
+                    if inside { 3 } else { 1 }
+                }
+                let score: u64 = rank * 2 + if containers[l.c].source_only { 0 } else { 1 }
+                if score > best {
+                    best = score
+                    item.loc = l
+                    item.state = if rank == 5 { .Have } else { .Fixable }
+                }
+            }
+            if item.state != .Missing {
+                if game_result.target is .Some(t) && t == item.loc.c {
+                    claimed.insert(loc_key(item.loc))
+                } else {
+                    used.insert(loc_key(item.loc))
+                }
+            }
+            game_result.roms.push(move item)
+        }
+        if game_result.target is .Some(t) {
+            targets.insert(t)
+        }
+        result.games.push(move game_result)
+    }
+    // Files of a set container that the set does not need.
+    for g in 0..result.games.len() {
+        if result.games[g].target is .Some(t) {
+            for e in 0..containers[t].entries.len() {
+                let l: Loc = Loc { c: t, e }
+                if !claimed.contains(loc_key(l)) {
+                    result.games[g].dirty = true
+                    result.unneeded.push(l)
+                }
+            }
+        }
+    }
+    // Files elsewhere that nothing takes from.
+    for c in 0..containers.len() {
+        if containers[c].source_only || targets.contains(c) {
+            continue
+        }
+        for e in 0..containers[c].entries.len() {
+            let l: Loc = Loc { c, e }
+            if !used.contains(loc_key(l)) {
+                result.unneeded.push(l)
+            }
+        }
+    }
+    result
+}
+
+/// One character per ROM of a set: `H` have, `F` needs fix, `M` missing, `-` provided by the
+/// parent set.
+pub fn marks_of(game: Game, result: GameResult) -> str {
+    let marks: Vec<u8> = Vec.filled(game.roms.len(), '-')
+    for r in result.roms {
+        marks[r.rom] = match r.state {
+            .Have => 'H',
+            .Fixable => 'F',
+            .Missing => 'M',
+        }
+    }
+    std.bytes.to_str(marks) ?? ""
+}
+
+/// Counts over the marks of one set.
+@derive(Copy)
+pub struct SetCounts {
+    pub have: u64 = 0
+    pub fixable: u64 = 0
+    pub missing: u64 = 0
+}
+
+pub fn SetCounts.total(c: SetCounts) -> u64 {
+    c.have + c.fixable + c.missing
+}
+
+@derive(Copy, Eq)
+pub enum SetStatus {
+    /// Every ROM is where it belongs.
+    Complete
+    /// Something is present but the set is incomplete or needs fixing.
+    Partial
+    /// Nothing is there.
+    Empty
+}
+
+pub fn SetCounts.status(c: SetCounts) -> SetStatus {
+    if c.missing == 0 && c.fixable == 0 {
+        .Complete
+    } else if c.have == 0 && c.fixable == 0 {
+        .Empty
+    } else {
+        .Partial
+    }
+}
+
+pub fn count_marks(marks: str) -> SetCounts {
+    let c: SetCounts = SetCounts {}
+    for i in 0..marks.len() {
+        let m: u8 = marks.byte(i)
+        if m == 'H' {
+            c.have += 1
+        } else if m == 'F' {
+            c.fixable += 1
+        } else if m == 'M' {
+            c.missing += 1
+        }
+    }
+    c
+}

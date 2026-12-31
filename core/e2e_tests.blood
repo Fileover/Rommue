@@ -1,0 +1,291 @@
+/// End to end: real files, real 7-Zip. Skipped when 7-Zip is not installed.
+namespace rom
+
+priv fn put_file(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(parent_of(path))?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(content))?
+}
+
+priv fn expected_rom(name: str, content: str) -> Rom {
+    let d: Digests = hash_bytes(std.bytes.of_str(content), HashPlan {})
+    Rom { name: name.clone(), size: d.size, crc: d.crc.clone() }
+}
+
+priv fn sample_dat() -> Dat {
+    let parent: Game = Game { name: "alpha", description: "Alpha" }
+    parent.roms.push(expected_rom("a1.bin", "alpha one"))
+    parent.roms.push(expected_rom("sub/a2.bin", "alpha two"))
+    let other: Game = Game { name: "beta", description: "Beta" }
+    other.roms.push(expected_rom("b.bin", "beta data"))
+    let third: Game = Game { name: "gamma", description: "Gamma" }
+    third.roms.push(expected_rom("g.bin", "never present"))
+    let dat: Dat = Dat { name: "t", description: "t" }
+    dat.games.push(move parent)
+    dat.games.push(move other)
+    dat.games.push(move third)
+    dat
+}
+
+priv fn scan_dirs(dirs: Vec<str>, seven_zip: str, options: ScanOptions) -> Vec<Container> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let found: Vec<Container> = discover(dirs, false, [])?
+    let job: ScanJob = ScanJob.new(move found, options, seven_zip)
+    while !job.step() {}
+    std.mem.replace(mut job.containers, Vec.new())
+}
+
+priv fn scan_dir(dir: str, seven_zip: str, options: ScanOptions) -> Vec<Container> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    scan_dirs([dir.clone()], seven_zip, options)?
+}
+
+priv fn apply(dat: Dat, move containers: Vec<Container>, dir: str, backup: str, seven_zip: str, options: FixOptions) -> Vec<LogLine> needs { std.sys.Fs, std.sys.Process } {
+    let result: ScanResult = resolve(dat, containers, false)
+    let plan: FixPlan = plan_fixes(dat, containers, result, [dir.clone()], options)
+    let job: FixJob = FixJob.new(move plan, move containers, seven_zip, backup)
+    while !job.step() {}
+    std.mem.replace(mut job.log, Vec.new())
+}
+
+priv fn errors_in(log: Vec<LogLine>) -> u64 {
+    let n: u64 = 0
+    for line in log {
+        if line.kind == .Error {
+            let _ = dbg("${line.action} ${line.detail}")
+            n += 1
+        }
+    }
+    n
+}
+
+priv fn exercise(root: str, options: ScanOptions) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, ArchiveError } {
+    let exe: str = find_seven_zip("")
+    let roms: str = join_path(root, "roms")
+    let backup: str = join_path(root, "backup")
+    // "alpha" is split between a misnamed zip and a loose file with the wrong name;
+    // "beta" is a correct archive under the wrong name.
+    put_file(join_path(root, "make/x/WRONG.bin"), "alpha one")?
+    put_file(join_path(root, "make/x/junk.txt"), "junk")?
+    put_file(join_path(roms, "stray.dat"), "alpha two")?
+    create_archive(exe, join_path(roms, "alpha.zip"), join_path(root, "make/x"), "zip")?
+    put_file(join_path(root, "make/y/b.bin"), "beta data")?
+    create_archive(exe, join_path(roms, "Beta (copy).7z"), join_path(root, "make/y"), "7z")?
+
+    let dat: Dat = sample_dat()
+    let before: ScanResult = resolve(dat, scan_dir(roms, exe, options)?, false)
+    assert marks_of(dat.games[0], before.games[0]) == "FF"
+    assert marks_of(dat.games[1], before.games[1]) == "F"
+    assert marks_of(dat.games[2], before.games[2]) == "M"
+
+    let log: Vec<LogLine> = apply(dat, scan_dir(roms, exe, options)?, roms, backup, exe, FixOptions {})
+    assert errors_in(log) == 0
+
+    let after_scan: Vec<Container> = scan_dir(roms, exe, options)?
+    let after: ScanResult = resolve(dat, after_scan, false)
+    assert marks_of(dat.games[0], after.games[0]) == "HH"
+    assert marks_of(dat.games[1], after.games[1]) == "H"
+    assert after.unneeded.is_empty()
+    assert std.sys.Fs.exists(join_path(roms, "alpha.zip"))?
+    assert std.sys.Fs.exists(join_path(roms, "beta.7z"))?
+    // Originals are kept in the backup folder, never deleted.
+    assert std.sys.Fs.exists(join_path(backup, "alpha.zip"))?
+    assert std.sys.Fs.exists(join_path(backup, "stray.dat"))?
+    assert !std.sys.Fs.exists(join_path(roms, TEMP_DIR))?
+}
+
+test "scan, fix and rescan" {
+    provide { std.sys.Host } {
+        if !find_seven_zip("").is_empty() {
+            let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            exercise(temp.path(), ScanOptions {})?
+        }
+    }
+}
+
+test "scan with MD5 and SHA-1 reads inside archives" {
+    provide { std.sys.Host } {
+        if !find_seven_zip("").is_empty() {
+            let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            exercise(temp.path(), ScanOptions { force_md5: true, force_sha1: true })?
+        }
+    }
+}
+
+test "split mode leaves merged ROMs to the parent" {
+    let parent: Game = Game { name: "neogeo" }
+    parent.roms.push(Rom { name: "bios.rom", size: 1, crc: "00000001" })
+    let child: Game = Game { name: "game", rom_of: "neogeo" }
+    child.roms.push(Rom { name: "bios.rom", size: 1, crc: "00000001", merge: "bios.rom" })
+    child.roms.push(Rom { name: "p1.bin", size: 1, crc: "00000002" })
+    let dat: Dat = Dat {}
+    dat.games.push(move parent)
+    dat.games.push(move child)
+    let names: Map<str, u64> = game_index(dat)
+    assert required_roms(dat, names, 1, false).len() == 2
+    assert required_roms(dat, names, 1, true).len() == 1
+}
+
+test "library and DAT survive a round trip" {
+    let library: Library = Library {}
+    library.folders.push(Folder { id: 1, name: "Test" })
+    library.profiles.push(ProfileInfo { id: 2, description: "Neo \"Geo\"", dirs: ["C:\\roms"] })
+    let text: str = std.json.encode(library)
+    let back: Library = std.json.decode<Library>(text)?
+    assert back.folders[0].name == "Test"
+    assert back.profiles[0].description == "Neo \"Geo\""
+    assert back.profiles[0].dirs[0] == "C:\\roms"
+    let data: ProfileData = ProfileData { dat: sample_dat(), marks: ["HH", "F", "M"] }
+    let again: ProfileData = std.json.decode<ProfileData>(std.json.encode(data))?
+    assert again.dat.games[0].roms[1].name == "sub/a2.bin"
+    let written: str = write_logiqx(again.dat)
+    let notes: ImportNotes = ImportNotes {}
+    let reread: Dat = parse_dat(std.bytes.of_str(written), mut notes)?
+    assert reread.games.len() == 3
+    assert reread.rom_count() == 4
+    assert missing_dat(again.dat, again.marks).games.len() == 1
+}
+
+priv fn one_rom_set(name: str, rom: str, content: str) -> Game {
+    let game: Game = Game { name: name.clone(), description: name.clone() }
+    game.roms.push(expected_rom(rom, content))
+    game
+}
+
+priv fn loose(path: str, content: str) -> Container {
+    let d: Digests = hash_bytes(std.bytes.of_str(content), HashPlan {})
+    let file: str = base_name(path)
+    let found: Container = Container { path: path.clone(), set_name: stem_of(path), kind: kind_of_file(path), root: "/r" }
+    found.entries.push(Entry { name: move file, size: d.size, crc: d.crc.clone() })
+    found
+}
+
+test "a set is never written over by the cleanup" {
+    let dat: Dat = Dat {}
+    dat.games.push(one_rom_set("alpha", "a.bin", "alpha"))
+    // The .rar stands for the set and cannot be rewritten, so the new .zip takes the
+    // place of an unrelated file that the cleanup would otherwise move.
+    let containers: Vec<Container> = [loose("/r/alpha.rar", "alpha"), loose("/r/alpha.zip", "unrelated")]
+    let result: ScanResult = resolve(dat, containers, false)
+    let plan: FixPlan = plan_fixes(dat, containers, result, ["/r"], FixOptions { move_unknown: true })
+    assert plan.sets.len() == 1
+    assert same_path(plan.sets[0].target, "/r/alpha.zip")
+    assert plan.unneeded.is_empty()
+}
+
+test "two sets with the same ROM name get different files" {
+    let dat: Dat = Dat {}
+    dat.games.push(one_rom_set("one", "x.bin", "first"))
+    dat.games.push(one_rom_set("two", "x.bin", "second"))
+    let containers: Vec<Container> = [loose("/r/a.bin", "first"), loose("/r/b.bin", "second")]
+    let result: ScanResult = resolve(dat, containers, false)
+    let plan: FixPlan = plan_fixes(dat, containers, result, ["/r"], FixOptions {})
+    assert plan.sets.len() == 2
+    assert same_path(plan.sets[0].target, "/r/x.bin")
+    assert same_path(plan.sets[1].target, "/r/two.zip")
+}
+
+priv fn crc_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    hash_file(path, HashPlan {})?.crc.clone()
+}
+
+priv fn swapped_files(root: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let roms: str = join_path(root, "roms")
+    let backup: str = join_path(root, "backup")
+    put_file(join_path(roms, "x.bin"), "content of y")?
+    put_file(join_path(roms, "y.bin"), "content of x")?
+    let dat: Dat = Dat {}
+    dat.games.push(one_rom_set("sx", "x.bin", "content of x"))
+    dat.games.push(one_rom_set("sy", "y.bin", "content of y"))
+    let log: Vec<LogLine> = apply(dat, scan_dir(roms, "", ScanOptions {})?, roms, backup, "", FixOptions {})
+    assert errors_in(log) == 0
+    assert crc_of(join_path(roms, "x.bin"))? == dat.games[0].roms[0].crc
+    assert crc_of(join_path(roms, "y.bin"))? == dat.games[1].roms[0].crc
+    assert std.sys.Fs.exists(join_path(backup, "x.bin"))?
+    assert std.sys.Fs.exists(join_path(backup, "y.bin"))?
+}
+
+test "files holding each other's content are exchanged" {
+    provide { std.sys.Host } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        swapped_files(temp.path())?
+    }
+}
+
+priv fn folders_to_protect(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder: str = join_path(root, "roms/set")
+    let inside: str = join_path(folder, "backup")
+    put_file(join_path(folder, "a.bin"), "kept")?
+    std.sys.Fs.make_dir_all(inside)?
+    // A folder that holds the backup folder is not a ROM set.
+    assert discover([join_path(root, "roms")], false, [inside.clone()])?.is_empty()
+    assert discover([join_path(root, "roms")], false, [])?.len() == 1
+    let refused: bool = false
+    try {
+        move_item(folder, join_path(inside, "set"))?
+    } catch {
+        _ => { refused = true },
+    }
+    assert refused
+    assert std.sys.Fs.exists(join_path(folder, "a.bin"))?
+}
+
+test "a folder is never moved into itself" {
+    provide { std.sys.Host } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        folders_to_protect(temp.path())?
+    }
+}
+
+priv fn shared_source(root: str, exe: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, ArchiveError } {
+    let first: str = join_path(root, "first")
+    let second: str = join_path(root, "second")
+    let backup: str = join_path(root, "backup")
+    put_file(join_path(root, "make/x/a.bin"), "alpha")?
+    put_file(join_path(root, "make/x/b.bin"), "beta")?
+    put_file(join_path(root, "make/y/junk.txt"), "junk")?
+    std.sys.Fs.make_dir_all(first)?
+    std.sys.Fs.make_dir_all(second)?
+    create_archive(exe, join_path(first, "mix.zip"), join_path(root, "make/x"), "zip")?
+    create_archive(exe, join_path(second, "two.zip"), join_path(root, "make/y"), "zip")?
+    let dat: Dat = Dat {}
+    dat.games.push(one_rom_set("one", "a.bin", "alpha"))
+    dat.games.push(one_rom_set("two", "b.bin", "beta"))
+    let found: Vec<Container> = scan_dirs([first.clone(), second.clone()], exe, ScanOptions {})?
+    let log: Vec<LogLine> = apply(dat, move found, first, backup, exe, FixOptions {})
+    assert errors_in(log) == 0
+    let after: ScanResult = resolve(dat, scan_dirs([first.clone(), second.clone()], exe, ScanOptions {})?, false)
+    assert marks_of(dat.games[0], after.games[0]) == "H"
+    assert marks_of(dat.games[1], after.games[1]) == "H"
+}
+
+test "one source archive feeds sets in two ROM folders" {
+    provide { std.sys.Host } {
+        if !find_seven_zip("").is_empty() {
+            let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            shared_source(temp.path(), find_seven_zip(""))?
+        }
+    }
+}
+
+priv fn repeated_folders(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let roms: str = join_path(root, "roms")
+    let inner: str = join_path(roms, "inner")
+    put_file(join_path(roms, "a.bin"), "a")?
+    put_file(join_path(inner, "b.bin"), "b")?
+    let found: Vec<Container> = discover([roms.clone(), "$roms/", inner.clone()], false, [])?
+    assert found.len() == 2
+    for c in found {
+        assert c.kind == .Loose
+    }
+}
+
+test "folders listed twice or inside each other are read once" {
+    provide { std.sys.Host } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        repeated_folders(temp.path())?
+    }
+}

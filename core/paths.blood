@@ -1,0 +1,163 @@
+/// Validation of names that come from a DAT before they are used on disk, and small path helpers.
+namespace rom
+
+priv fn is_reserved_device(segment: str) -> bool {
+    let stem: str = segment.clone()
+    if (try segment.find(".")) is .Ok(dot) {
+        stem = segment[0..dot].clone()
+    }
+    let upper: str = ascii_upper(stem.trim())
+    if upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" {
+        return true
+    }
+    if upper.len() != 4 {
+        return false
+    }
+    let head: str = upper[0..3].clone()
+    let digit: u8 = upper.byte(3)
+    (head == "COM" || head == "LPT") && digit >= '1' && digit <= '9'
+}
+
+/// One path segment that is safe to create on Windows and Linux.
+pub fn safe_segment(segment: str) -> bool {
+    if segment.is_empty() || segment == "." || segment == ".." {
+        return false
+    }
+    for i in 0..segment.len() {
+        let c: u8 = segment.byte(i)
+        if c < 32 || c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*' || c == '/' || c == '\\' {
+            return false
+        }
+    }
+    let last: u8 = segment.byte(segment.len() - 1)
+    if last == '.' || last == ' ' {
+        return false
+    }
+    !is_reserved_device(segment)
+}
+
+/// A set name is one file name.
+pub fn safe_set_name(name: str) -> bool {
+    safe_segment(name)
+}
+
+/// Normalizes a ROM name to `/` separators, or `.None` when it could leave the set.
+pub fn clean_rom_name(name: str) -> Option<str> {
+    let normalized: str = name.replace("\\", "/")
+    for segment in normalized.split("/") {
+        if !safe_segment(segment) {
+            return .None
+        }
+    }
+    .Some(move normalized)
+}
+
+pub fn ascii_lower(s: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c: u8 = s.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            out.push_byte(c + 32)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn ascii_upper(s: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c: u8 = s.byte(i)
+        if c >= 'a' && c <= 'z' {
+            out.push_byte(c - 32)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Last segment of a path, with either separator.
+pub fn base_name(path: str) -> str {
+    let start: u64 = 0
+    for i in 0..path.len() {
+        let c: u8 = path.byte(i)
+        if c == '/' || c == '\\' {
+            start = i + 1
+        }
+    }
+    path[start..].clone()
+}
+
+/// Lowercase extension without the dot, or "".
+pub fn extension_of(path: str) -> str {
+    let name: str = base_name(path)
+    let dot: u64 = name.len()
+    for i in 0..name.len() {
+        if name.byte(i) == '.' {
+            dot = i
+        }
+    }
+    if dot == name.len() || dot == 0 {
+        return ""
+    }
+    ascii_lower(name[dot + 1..].clone())
+}
+
+/// File name without its last extension.
+pub fn stem_of(path: str) -> str {
+    let name: str = base_name(path)
+    let dot: u64 = name.len()
+    for i in 0..name.len() {
+        if name.byte(i) == '.' {
+            dot = i
+        }
+    }
+    if dot == name.len() || dot == 0 {
+        return name
+    }
+    name[..dot].clone()
+}
+
+pub fn join_path(dir: str, name: str) -> str {
+    std.path.join(dir, name)
+}
+
+/// A path as logs show it: the root folder's name and the path inside it.
+/// Paths outside `root` are returned whole.
+pub fn shown_path(root: str, path: str) -> str {
+    let n: u64 = root.len()
+    if n > 0 && path.len() > n + 1 && std.bytes.starts_with(path, root) {
+        let separator: u8 = path.byte(n)
+        if separator == '/' || separator == '\\' {
+            let folder: str = base_name(root)
+            let rest: str = path[n + 1..path.len()].clone()
+            return "$folder/$rest"
+        }
+    }
+    path.clone()
+}
+
+/// Directory part of a path, "" when there is none.
+pub fn parent_of(path: str) -> str {
+    std.path.parent(path) ?? ""
+}
+
+/// Turns a profile name into a single safe folder name.
+pub fn path_key_name(name: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let c: u8 = name.byte(i)
+        if c < 32 || c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*' || c == '/' || c == '\\' {
+            out.push_byte('_')
+        } else {
+            out.push_byte(c)
+        }
+    }
+    let cleaned: str = (out.to_str() ?? "").trim().clone()
+    while cleaned.ends_with(".") || cleaned.ends_with(" ") {
+        cleaned = cleaned[..cleaned.len() - 1].clone()
+    }
+    if safe_segment(cleaned) { cleaned } else { "profile" }
+}

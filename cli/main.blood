@@ -1,0 +1,215 @@
+/// Command line entry point. Everything goes through `app.screen`, `app.row`, `app.update` and
+/// `app.take_effects`: the same calls the window makes.
+namespace romcli
+
+priv fn usage() -> str {
+    "usage: rommue-cli [--data DIR] <command>\n  import <dat-file>\n  list\n  scan <profile> [rom-folder...]\n  fix <profile> [rom-folder...]"
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    let out: str = "$line\n"
+    try {
+        std.sys.Stdio.write_out(std.bytes.of_str(out))?
+    } catch {
+        _error => {},
+    }
+}
+
+priv fn find_table(panels: Vec<app.Panel>, id: app.TableId) -> Option<app.Table> {
+    for panel in panels {
+        match panel {
+            .Grid { table, .. } => {
+                if table.id == id {
+                    return .Some(table.clone())
+                }
+            },
+            _ => {},
+        }
+    }
+    .None
+}
+
+priv fn pad(text: str, width: u64) -> str {
+    let out: str = text.clone()
+    for _ in text.len()..width {
+        out = "$out "
+    }
+    out
+}
+
+/// Prints a grid of the model as aligned text, header first.
+priv fn print_table(state: app.State, table: app.Table) needs { std.sys.Stdio } {
+    let widths: Vec<u64> = Vec.new()
+    for column in table.columns {
+        widths.push(column.title.len())
+    }
+    for i in 0..table.rows {
+        let row: app.Row = app.row(state, table.id, i)
+        for c in 0..std.num.min(row.cells.len(), widths.len()) {
+            widths[c] = std.num.max(widths[c], row.cells[c].len())
+        }
+    }
+    let head: str = ""
+    for c in 0..table.columns.len() {
+        head = "$head${pad(table.columns[c].title, widths[c])}  "
+    }
+    say(head)
+    for i in 0..table.rows {
+        let row: app.Row = app.row(state, table.id, i)
+        let line: str = ""
+        for c in 0..std.num.min(row.cells.len(), widths.len()) {
+            line = "$line${pad(row.cells[c], widths[c])}  "
+        }
+        say(line)
+    }
+}
+
+/// Prints and closes a message the model raised. True when there was one.
+priv fn report_message(mut state: app.State) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let screen: app.Screen = app.screen(state)
+    let raised: bool = false
+    if screen.dialog is .Some(dialog) {
+        if dialog.buttons.len() == 1 && dialog.buttons[0].command == .DialogClose && dialog.panels.len() == 1 {
+            if dialog.panels[0] is .Text { lines } {
+                say(dialog.title)
+                for line in lines {
+                    say("  $line")
+                }
+                raised = true
+            }
+        }
+    }
+    if raised {
+        app.update(mut state, app.Msg.Run { command: .DialogClose })
+    }
+    raised
+}
+
+/// Runs a command that asks for a path and answers it with `path`.
+priv fn answer_path(mut state: app.State, command: app.Command, path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    app.update(mut state, app.Msg.Run { command })
+    for effect in app.take_effects(mut state) {
+        match effect {
+            .PickFile { purpose, .. } => { app.update(mut state, app.Msg.PathChosen { purpose, path: path.clone() }) },
+            .PickFolder { purpose, .. } => { app.update(mut state, app.Msg.PathChosen { purpose, path: path.clone() }) },
+            _ => {},
+        }
+    }
+}
+
+/// Opens the profile whose name or description is `wanted`, ignoring ASCII case.
+priv fn open_profile(mut state: app.State, wanted: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let screen: app.Screen = app.screen(state)
+    let .Some(table) = find_table(screen.panels, .Profiles) else { return false }
+    let key: str = rom.ascii_lower(wanted)
+    for i in 0..table.rows {
+        let row: app.Row = app.row(state, .Profiles, i)
+        for c in 0..std.num.min(row.cells.len(), table.columns.len()) {
+            let title: str = table.columns[c].title.clone()
+            if (title == "Name" || title == "Description") && rom.ascii_lower(row.cells[c]) == key {
+                app.update(mut state, app.Msg.RowOpen { table: .Profiles, row: i })
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn drive(mut state: app.State) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    while app.busy(state) {
+        app.update(mut state, app.Msg.Tick)
+    }
+}
+
+priv fn log_table(state: app.State) -> Option<app.Table> {
+    let screen: app.Screen = app.screen(state)
+    if screen.dialog is .Some(dialog) {
+        return find_table(dialog.panels, .Log)
+    }
+    .None
+}
+
+priv fn print_log(mut state: app.State) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    // The model opens the log by itself after some jobs; ask for it only when it is not showing.
+    if log_table(state).is_none() {
+        app.update(mut state, app.Msg.Run { command: .ShowLog })
+    }
+    if log_table(state) is .Some(table) {
+        print_table(state, table)
+    }
+}
+
+priv fn scan(mut state: app.State, profile: str, folders: Vec<str>, fix: bool) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    if !open_profile(mut state, profile) {
+        report_message(mut state)
+        std.sys.Stdio.eprintln("rommue-cli: no profile named $profile")
+        return 1u8
+    }
+    app.update(mut state, app.Msg.Run { command: .OpenScanner })
+    for folder in folders {
+        answer_path(mut state, .AddDirectory, folder)
+    }
+    app.update(mut state, app.Msg.Run { command: .StartScan })
+    drive(mut state)
+    if fix {
+        app.update(mut state, app.Msg.Run { command: .FixFound })
+        drive(mut state)
+    }
+    print_log(mut state)
+    if report_message(mut state) { 1u8 } else { 0u8 }
+}
+
+priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let data: str = ""
+    let words: Vec<str> = Vec.new()
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--data" && i + 1 < args.len() {
+            data = args[i + 1].clone()
+            i += 2
+        } else {
+            words.push(args[i].clone())
+            i += 1
+        }
+    }
+    if words.is_empty() {
+        std.sys.Stdio.eprintln(usage())
+        return 2u8
+    }
+    let state: app.State = app.new_state(rom.resolve_data_dir(data))
+    if report_message(mut state) {
+        return 1u8
+    }
+    let command: str = words[0].clone()
+    if command == "list" && words.len() == 1 {
+        let screen: app.Screen = app.screen(state)
+        if find_table(screen.panels, .Profiles) is .Some(table) {
+            print_table(state, table)
+        }
+        return 0u8
+    }
+    if command == "import" && words.len() == 2 {
+        answer_path(mut state, .ImportDat, words[1])
+        if report_message(mut state) {
+            return 1u8
+        }
+        let screen: app.Screen = app.screen(state)
+        say(screen.status_right)
+        return 0u8
+    }
+    if (command == "scan" || command == "fix") && words.len() >= 2 {
+        let folders: Vec<str> = Vec.new()
+        for n in 2..words.len() {
+            folders.push(words[n].clone())
+        }
+        return scan(mut state, words[1], folders, command == "fix")
+    }
+    std.sys.Stdio.eprintln(usage())
+    2u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        start(std.os.args())
+    }
+}

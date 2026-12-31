@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & test (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            os: windows-2025
+            exe: ".exe"
+          - target: linux-x64
+            os: ubuntu-24.04
+            exe: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-19 lld-19 libwayland-dev libxcb1-dev libxcb-randr0-dev \
+            libxkbcommon-dev libharfbuzz-dev libfreetype-dev libfontconfig1-dev \
+            fonts-dejavu-core mesa-vulkan-drivers libvulkan1 vulkan-tools \
+            xvfb xauth libwayland-bin wayland-protocols dbus-x11 p7zip-full
+
+      - name: Install Blood toolchain
+        run: python .github/scripts/setup-blood.py
+
+      - name: Cache Blood packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.BLOOD_PKG_CACHE }}
+          key: blood-pkgs-${{ runner.os }}-${{ hashFiles('workspace.blood', 'package.lock') }}
+
+      - name: Check, test, and build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          blood --version
+          blood pkg fetch
+          blood load .
+          blood check
+          blood lint || true
+          blood test
+          mkdir -p dist
+          blood build gui.main -o dist/rommue
+          blood build romcli.main -o dist/rommue-cli
+
+      - name: Check, test, and build (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call .github\scripts\msvc.cmd || exit /b 1
+          blood --version || exit /b 1
+          blood pkg fetch || exit /b 1
+          blood load . || exit /b 1
+          blood check || exit /b 1
+          blood lint || echo ::warning::blood lint reported findings
+          blood test || exit /b 1
+          if not exist dist mkdir dist
+          blood build gui.main -o dist\rommue.exe || exit /b 1
+          blood build romcli.main -o dist\rommue-cli.exe || exit /b 1
+
+      - name: CLI smoke test
+        shell: python
+        run: |
+          import os, pathlib, subprocess, tempfile, zlib
+
+          exe = "dist/rommue-cli.exe" if os.name == "nt" else "dist/rommue-cli"
+          assert pathlib.Path(exe).is_file(), f"Missing {exe}"
+          data_bytes = b"alpha smoke data"
+          crc = f"{zlib.crc32(data_bytes) & 0xFFFFFFFF:08x}"
+          dat_xml = (
+              '<datafile><header><name>Smoke</name><description>Smoke Test</description>'
+              '<version>1.0</version></header>'
+              f'<game name="alpha"><description>Alpha Game</description>'
+              f'<rom name="a.bin" size="{len(data_bytes)}" crc="{crc}"/></game></datafile>'
+          )
+          with tempfile.TemporaryDirectory() as tmp:
+              root = pathlib.Path(tmp)
+              dat = root / "smoke.dat"
+              dat.write_text(dat_xml, encoding="utf-8")
+              roms = root / "roms"
+              roms.mkdir()
+              (roms / "wrong.bin").write_bytes(data_bytes)
+              store = root / "data"
+
+              def run_cli(*args):
+                  res = subprocess.run(
+                      [exe, "--data", str(store), *args],
+                      text=True,
+                      capture_output=True,
+                  )
+                  print(f"$ {exe} {' '.join(args)} -> {res.returncode}")
+                  if res.stdout:
+                      print(res.stdout.rstrip())
+                  if res.stderr:
+                      print(res.stderr.rstrip())
+                  assert res.returncode == 0, f"CLI failed: {args}"
+                  return res.stdout
+
+              run_cli("import", str(dat))
+              listing = run_cli("list")
+              assert "Smoke Test" in listing, f"Unexpected list output: {listing}"
+              run_cli("scan", "Smoke", str(roms))
+              run_cli("fix", "Smoke", str(roms))
+              fixed_listing = run_cli("list")
+              assert "1/1" in fixed_listing, f"Expected 1/1 after fix: {fixed_listing}"
+
+      - name: Upload portable binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: rommue-${{ matrix.target }}
+          path: |
+            dist/rommue${{ matrix.exe }}
+            dist/rommue-cli${{ matrix.exe }}
+          if-no-files-found: error

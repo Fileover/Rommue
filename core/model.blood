@@ -1,0 +1,68 @@
+/// Domain model: DAT files, sets and ROMs.
+namespace rom
+
+/// One ROM entry of a set.
+@derive(std.Json)
+pub struct Rom {
+    /// Path inside the set, `/` separated.
+    pub name: str
+    pub size: u64 = 0
+    pub has_size: bool = true
+    /// Lowercase hex, empty when the DAT does not carry it.
+    pub crc: str = ""
+    pub md5: str = ""
+    pub sha1: str = ""
+    /// Name of the ROM in the parent/BIOS set this one is shared with.
+    pub merge: str = ""
+}
+
+/// A set of a DAT ("game", "machine" or "software").
+@derive(std.Json)
+pub struct Game {
+    pub name: str
+    pub description: str = ""
+    pub clone_of: str = ""
+    pub rom_of: str = ""
+    pub is_bios: bool = false
+    pub roms: Vec<Rom> = Vec.new()
+}
+
+/// A parsed DAT file.
+@derive(std.Json)
+pub struct Dat {
+    pub name: str = ""
+    pub description: str = ""
+    pub version: str = ""
+    pub author: str = ""
+    pub category: str = ""
+    pub games: Vec<Game> = Vec.new()
+}
+
+/// What an import left out.
+@derive(std.Json)
+pub struct ImportNotes {
+    pub unsafe_names: u64 = 0
+    pub no_dump: u64 = 0
+    pub disks: u64 = 0
+    pub duplicates: u64 = 0
+}
+
+pub struct DatError {
+    pub message: str
+}
+
+pub fn Dat.rom_count(d: Dat) -> u64 {
+    let n: u64 = 0
+    for g in d.games {
+        n += g.roms.len()
+    }
+    n
+}
+
+pub fn Game.total_size(g: Game) -> u64 {
+    let n: u64 = 0
+    for r in g.roms {
+        n += r.size
+    }
+    n
+}

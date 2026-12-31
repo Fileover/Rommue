@@ -1,0 +1,12 @@
+/// Text adapter over the same `app` model the window draws. It is the proof that the interface
+/// can be replaced without touching `core` or `app`.
+Package {
+    name: "rommue.cli"
+    version: "0.1.0"
+    entry: "romcli.main"
+    caps: [.Fs, .Process, .Env, .Clock, .Random, .Stdio]
+    deps: [
+        Dep { name: "rommue.core", caps: [.Fs, .Process, .Env, .Clock, .Random] }
+        Dep { name: "rommue.app", caps: [.Fs, .Process, .Env, .Clock, .Random] }
+    ]
+}
