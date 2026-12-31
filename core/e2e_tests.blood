@@ -302,6 +302,12 @@ test "portable data dir resolves beside executable" {
             assert exe_data_dir("/opt/rommue/rommue") == "/opt/rommue/data"
         }
         assert exe_data_dir("rommue") == "data"
+        assert in_app_bundle("/Applications/Rommue.app/Contents/MacOS/rommue")
+        assert !in_app_bundle("/opt/Rommue.app/rommue")
+        assert !in_app_bundle("/opt/Rommue.app/Contents/MacOS/")
+        assert !in_app_bundle("/opt/Rommue.app/Contents/MacOS/sub/rommue")
+        assert !in_app_bundle("/opt/rommue/rommue")
+        assert same_path(app_support_data_dir("/Users/me"), "/Users/me/Library/Application Support/Rommue")
         let resolved: str = resolve_data_dir("")
         assert base_name(resolved) == "data" || std.sys.Env.var("ROMMUE_DATA").is_some()
     }
