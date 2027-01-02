@@ -4,6 +4,12 @@ namespace gui
 pub const TOOLBAR_H: f32 = 62.0
 pub const ACTIONS_H: f32 = 32.0
 pub const STATUS_H: f32 = 22.0
+
+/// Height of the strip kept free for the window buttons. macOS draws them over the content
+/// (Blood's windows use a full-size content view with a hidden title), other systems outside it.
+pub fn titlebar_h() -> f32 {
+    if std.os.macos() { 28.0 } else { 0.0 }
+}
 pub const TREE_W: f32 = 180.0
 pub const RAIL_W: f32 = 36.0
 pub const HEADER_H: f32 = 22.0

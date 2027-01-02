@@ -11,6 +11,7 @@ A ROM set manager in the [Blood](https://github.com/anomalyco/blood) language, m
 | Navigator, Updater | Buttons shown, disabled |
 | Community | Not included |
 | Linux x86-64 | Built and exercised |
+| macOS 15+ Apple Silicon | Built, tested and packaged as `Rommue.app`. Intel is cross-compiled (`--universal`) and untested |
 | Windows 10/11 x86-64 | **Not verified.** Compiles to Windows LLVM IR; never linked or run there. Blood itself calls Windows experimental |
 
 ## Build on Windows
@@ -20,14 +21,34 @@ Requirements:
 - Clang 16+ and `lld-link` (LLVM)
 - Visual Studio Build Tools with the C++ desktop workload and a Windows SDK
 - [7-Zip](https://www.7-zip.org/), used at run time for 7z/RAR and for writing archives
-- Blood **0.0.25** (the version pinned in `workspace.blood`)
+- Blood **0.0.30** (the version pinned in `workspace.blood`)
 
 ```powershell
 irm https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1 -OutFile install.ps1
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Version 0.0.25
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Version 0.0.30
 # open a new window, then in this folder:
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
+
+## Build on macOS
+
+Requirements:
+
+- Apple Silicon Mac with macOS 15 or newer and Xcode Command Line Tools 16.3+ (`xcode-select --install`)
+- [7-Zip](https://www.7-zip.org/), used at run time for 7z/RAR and for writing archives: `brew install sevenzip`
+- Blood, installed with its official script below; `blood` then uses the version pinned in `workspace.blood`
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh | sh
+export PATH="$HOME/.blood/bin:$PATH"   # add this line to ~/.zshrc to keep it
+./build-macos.sh                       # dist/Rommue.app, dist/rommue-cli, dist/Rommue-macos.zip
+./build-macos.sh --universal           # also includes an Intel build (cross-compiled, untested)
+blood test
+```
+
+The app is signed ad hoc, so it runs on the Mac that built it. To give it to others, set
+`CODESIGN_IDENTITY` to a Developer ID identity before building, then notarize the zip.
+`Rommue.app` keeps its data in `~/Library/Application Support/Rommue`.
 
 ## Build on Linux
 
@@ -53,7 +74,9 @@ Replaced and unneeded archives are moved to the backup folder, never deleted. A 
 the backup or data folder is skipped by the scan. *Rebuild from path* takes missing ROMs from
 another folder and does not modify the files there. Run the first fix on a copy of your collection.
 
-Data folder, first match wins: `--data DIR`, `ROMMUE_DATA`, or a portable `data` folder next to the executable (`<exe_dir>/data`).
+Data folder, first match wins: `--data DIR`, `ROMMUE_DATA`, `~/Library/Application Support/Rommue` when
+running from a macOS app bundle (`Rommue.app`), or a portable `data` folder next to the executable
+(`<exe_dir>/data`).
 
 Command line:
 

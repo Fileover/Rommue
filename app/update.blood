@@ -517,7 +517,7 @@ priv fn run_command(mut state: State, command: Command) needs { std.sys.Fs, std.
             if idle { remove_directory(mut state) }
         },
         .BrowseBackup => { ask_folder(mut state, .BackupFolder) },
-        .BrowseSevenZip => { state.effects.push(.PickFile { purpose: .SevenZipProgram, title: path_title(.SevenZipProgram), extensions: ["exe"] }) },
+        .BrowseSevenZip => { state.effects.push(.PickFile { purpose: .SevenZipProgram, title: path_title(.SevenZipProgram), extensions: seven_zip_extensions() }) },
     }
 }
 
@@ -676,4 +676,13 @@ pub fn update(mut state: State, move msg: Msg) needs { std.sys.Fs, std.sys.Env, 
         .CloseMenu => { state.menu_table = .None },
         .Tick => { tick(mut state) },
     }
+}
+
+/// The 7-Zip program is `7z.exe` on Windows; elsewhere it has no extension to filter on.
+priv fn seven_zip_extensions() -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    if std.os.windows() {
+        out.push("exe")
+    }
+    out
 }

@@ -78,7 +78,7 @@ pub fn view_area(screen: app.Screen, vw: f32, vh: f32) -> ui.Size {
     if !screen.rail.is_empty() {
         w -= RAIL_W
     }
-    let h: f32 = vh - TOOLBAR_H - STATUS_H
+    let h: f32 = vh - titlebar_h() - TOOLBAR_H - STATUS_H
     if !screen.actions.is_empty() {
         h -= ACTIONS_H
     }

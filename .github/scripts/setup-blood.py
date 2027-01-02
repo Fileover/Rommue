@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Install the pinned Blood toolchain (and wgpu-native on Linux) on GitHub-hosted CI runners."""
+"""Install the pinned Blood toolchain (and wgpu-native on Linux) on GitHub-hosted CI runners.
+
+Supports Windows x64, Linux x64 and macOS arm64 runners."""
 
 import os
 import platform
@@ -109,6 +111,10 @@ def main() -> None:
         archive_name = f"blood-{version}-windows-x86_64.zip"
     elif system == "Linux":
         archive_name = f"blood-{version}-linux-x86_64.tar.gz"
+    elif system == "Darwin":
+        if platform.machine() != "arm64":
+            raise SystemExit("Blood ships macOS toolchains for Apple Silicon only; use an arm64 runner.")
+        archive_name = f"blood-{version}-macos-arm64.tar.gz"
     else:
         raise SystemExit(f"Unsupported runner OS: {system}")
 

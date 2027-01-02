@@ -1,4 +1,4 @@
-/* Non-Windows stub: returns -1 so Rommue opens its built-in path input dialog. */
+/* Linux stub: returns -1 so Rommue opens its built-in path input dialog. */
 #include <stdint.h>
 
 int32_t rommue_pick_path(
