@@ -112,6 +112,14 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File .github\scripts\embed-icon.ps1 -Exe dist\rommue.exe -Icon assets\icon-01-512.ico || exit /b 1
           blood build romcli.main -o dist\rommue-cli.exe || exit /b 1
 
+      - name: Upload layout snapshot diff
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-snapshot-${{ matrix.target }}
+          path: gui/testdata/*.actual.txt
+          if-no-files-found: ignore
+
       - name: CLI smoke test
         shell: python
         run: |

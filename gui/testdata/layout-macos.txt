@@ -1,0 +1,309 @@
+# Rommue layout snapshot (macos). Regenerate: ROMMUE_UPDATE_SNAPSHOTS=1 blood test -k layout
+
+[profiles 1024x768]
+root/titlebar 0 0 1024 28
+root/shell/sidebar 0 28 68 740
+root/shell/workspace/header 68 28 956 56
+root/shell/workspace/header/bar/act-0 766 40 32 32
+root/shell/workspace/header/bar/act-1 808 40 32 32
+root/shell/workspace/header/bar/act-2 850 40 32 32
+root/shell/workspace/header/bar/act-3 892 40 32 32
+root/shell/workspace/header/bar/act-4 934 40 32 32
+root/shell/workspace/header/bar/act-5 976 40 32 32
+root/shell/workspace/profiles-view/find-bar 84 100 924 32
+root/shell/workspace/profiles-view/profiles-table 84 144 924 502
+root/shell/workspace/profiles-view/profiles-table/head/#0 92 144 356 40
+root/shell/workspace/profiles-view/profiles-table/head/#1 456 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#2 560 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#3 664 144 104 40
+root/shell/workspace/profiles-view/profiles-table/head/#4 776 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#5 -
+root/shell/workspace/profiles-view/profiles-table/head/#6 -
+root/shell/workspace/profiles-view/profiles-table/head/#7 -
+root/shell/workspace/profiles-view/profiles-table/head/#8 -
+root/shell/workspace/profiles-view/profiles-table/head/#9 -
+root/shell/workspace/profiles-view/profiles-table/head/#10 880 144 112 40
+root/shell/workspace/profiles-view/counters-card 84 658 924 40
+root/shell/workspace/status-bar 68 741 956 27
+
+[profiles 1440x900]
+root/titlebar 0 0 1440 28
+root/shell/sidebar 0 28 224 872
+root/shell/workspace/header 224 28 1216 56
+root/shell/workspace/header/bar/act-0 504 40 190 32
+root/shell/workspace/header/bar/act-1 705 40 113 32
+root/shell/workspace/header/bar/act-2 827 40 138 32
+root/shell/workspace/header/bar/act-3 976 40 113 32
+root/shell/workspace/header/bar/act-4 1098 40 87 32
+root/shell/workspace/header/bar/act-5 1195 40 229 32
+root/shell/workspace/profiles-view/find-bar 240 100 1184 32
+root/shell/workspace/profiles-view/profiles-table 240 144 1184 652
+root/shell/workspace/profiles-view/profiles-table/head/#0 248 144 472 40
+root/shell/workspace/profiles-view/profiles-table/head/#1 728 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#2 832 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#3 936 144 104 40
+root/shell/workspace/profiles-view/profiles-table/head/#4 1048 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#5 -
+root/shell/workspace/profiles-view/profiles-table/head/#6 1152 144 136 40
+root/shell/workspace/profiles-view/profiles-table/head/#7 -
+root/shell/workspace/profiles-view/profiles-table/head/#8 -
+root/shell/workspace/profiles-view/profiles-table/head/#9 -
+root/shell/workspace/profiles-view/profiles-table/head/#10 1296 144 112 40
+root/shell/workspace/profiles-view/counters-card 240 808 1184 40
+root/shell/workspace/status-bar 224 873 1216 27
+
+[profiles 1920x1080]
+root/titlebar 0 0 1920 28
+root/shell/sidebar 0 28 224 1052
+root/shell/workspace/header 224 28 1696 56
+root/shell/workspace/header/bar/act-0 984 40 190 32
+root/shell/workspace/header/bar/act-1 1185 40 113 32
+root/shell/workspace/header/bar/act-2 1307 40 138 32
+root/shell/workspace/header/bar/act-3 1456 40 113 32
+root/shell/workspace/header/bar/act-4 1578 40 87 32
+root/shell/workspace/header/bar/act-5 1675 40 229 32
+root/shell/workspace/profiles-view/find-bar 240 100 1664 32
+root/shell/workspace/profiles-view/profiles-table 240 144 1664 832
+root/shell/workspace/profiles-view/profiles-table/head/#0 248 144 452 40
+root/shell/workspace/profiles-view/profiles-table/head/#1 708 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#2 812 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#3 916 144 104 40
+root/shell/workspace/profiles-view/profiles-table/head/#4 1028 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#5 -
+root/shell/workspace/profiles-view/profiles-table/head/#6 1132 144 136 40
+root/shell/workspace/profiles-view/profiles-table/head/#7 1276 144 136 40
+root/shell/workspace/profiles-view/profiles-table/head/#8 1420 144 180 40
+root/shell/workspace/profiles-view/profiles-table/head/#9 1608 144 160 40
+root/shell/workspace/profiles-view/profiles-table/head/#10 1776 144 112 40
+root/shell/workspace/profiles-view/counters-card 240 988 1664 40
+root/shell/workspace/status-bar 224 1053 1696 27
+
+[profiles 2560x1080]
+root/titlebar 0 0 2560 28
+root/shell/sidebar 0 28 224 1052
+root/shell/workspace/header 224 28 2336 56
+root/shell/workspace/header/bar/act-0 1624 40 190 32
+root/shell/workspace/header/bar/act-1 1825 40 113 32
+root/shell/workspace/header/bar/act-2 1947 40 138 32
+root/shell/workspace/header/bar/act-3 2096 40 113 32
+root/shell/workspace/header/bar/act-4 2218 40 87 32
+root/shell/workspace/header/bar/act-5 2315 40 229 32
+root/shell/workspace/profiles-view/find-bar 240 100 2304 32
+root/shell/workspace/profiles-view/profiles-table 240 144 2304 832
+root/shell/workspace/profiles-view/profiles-table/head/#0 248 144 1012 40
+root/shell/workspace/profiles-view/profiles-table/head/#1 1268 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#2 1372 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#3 1476 144 104 40
+root/shell/workspace/profiles-view/profiles-table/head/#4 1588 144 96 40
+root/shell/workspace/profiles-view/profiles-table/head/#5 2336 144 72 40
+root/shell/workspace/profiles-view/profiles-table/head/#6 1692 144 136 40
+root/shell/workspace/profiles-view/profiles-table/head/#7 1836 144 136 40
+root/shell/workspace/profiles-view/profiles-table/head/#8 1980 144 180 40
+root/shell/workspace/profiles-view/profiles-table/head/#9 2168 144 160 40
+root/shell/workspace/profiles-view/profiles-table/head/#10 2416 144 112 40
+root/shell/workspace/profiles-view/counters-card 240 988 2304 40
+root/shell/workspace/status-bar 224 1053 2336 27
+
+[scanner 1024x768]
+root/titlebar 0 0 1024 28
+root/shell/sidebar 0 28 68 740
+root/shell/workspace/header 68 28 956 56
+root/shell/workspace/header/bar/act-0 766 40 32 32
+root/shell/workspace/header/bar/act-1 808 40 32 32
+root/shell/workspace/header/bar/act-2 850 40 32 32
+root/shell/workspace/header/bar/act-3 892 40 32 32
+root/shell/workspace/header/bar/act-4 934 40 32 32
+root/shell/workspace/header/bar/act-5 976 40 32 32
+root/shell/workspace/scanner-view/tabs-bar 84 100 924 36
+root/shell/workspace/scanner-view/scan-find 84 148 924 32
+root/shell/workspace/scanner-view/head-1 84 192 924 32
+root/shell/workspace/scanner-view/grid-slot-1 84 236 924 202
+root/shell/workspace/scanner-view/ctr-1 84 450 924 20
+root/shell/workspace/scanner-view/head-2 84 482 924 32
+root/shell/workspace/scanner-view/grid-slot-2 84 526 924 172
+root/shell/workspace/scanner-view/ctr-2 84 710 924 20
+root/shell/workspace/status-bar 68 741 956 27
+
+[scanner 1440x900]
+root/titlebar 0 0 1440 28
+root/shell/sidebar 0 28 224 872
+root/shell/workspace/header 224 28 1216 56
+root/shell/workspace/header/bar/act-0 576 40 74 32
+root/shell/workspace/header/bar/act-1 659 40 158 32
+root/shell/workspace/header/bar/act-2 827 40 158 32
+root/shell/workspace/header/bar/act-3 995 40 119 32
+root/shell/workspace/header/bar/act-4 1124 40 145 32
+root/shell/workspace/header/bar/act-5 1279 40 145 32
+root/shell/workspace/scanner-view/tabs-bar 240 100 1184 36
+root/shell/workspace/scanner-view/scan-find 240 148 1184 32
+root/shell/workspace/scanner-view/head-1 240 192 1184 32
+root/shell/workspace/scanner-view/grid-slot-1 240 236 1184 322
+root/shell/workspace/scanner-view/ctr-1 240 570 1184 20
+root/shell/workspace/scanner-view/head-2 240 602 1184 32
+root/shell/workspace/scanner-view/grid-slot-2 240 646 1184 172
+root/shell/workspace/scanner-view/ctr-2 240 830 1184 20
+root/shell/workspace/status-bar 224 873 1216 27
+
+[scanner 1920x1080]
+root/titlebar 0 0 1920 28
+root/shell/sidebar 0 28 224 1052
+root/shell/workspace/header 224 28 1696 56
+root/shell/workspace/header/bar/act-0 1056 40 74 32
+root/shell/workspace/header/bar/act-1 1139 40 158 32
+root/shell/workspace/header/bar/act-2 1307 40 158 32
+root/shell/workspace/header/bar/act-3 1475 40 119 32
+root/shell/workspace/header/bar/act-4 1604 40 145 32
+root/shell/workspace/header/bar/act-5 1759 40 145 32
+root/shell/workspace/scanner-view/tabs-bar 240 100 1664 36
+root/shell/workspace/scanner-view/scan-find 240 148 1664 32
+root/shell/workspace/scanner-view/head-1 240 192 1664 32
+root/shell/workspace/scanner-view/grid-slot-1 240 236 1664 442
+root/shell/workspace/scanner-view/ctr-1 240 690 1664 20
+root/shell/workspace/scanner-view/head-2 240 722 1664 32
+root/shell/workspace/scanner-view/grid-slot-2 240 766 1664 232
+root/shell/workspace/scanner-view/ctr-2 240 1010 1664 20
+root/shell/workspace/status-bar 224 1053 1696 27
+
+[scanner 2560x1080]
+root/titlebar 0 0 2560 28
+root/shell/sidebar 0 28 224 1052
+root/shell/workspace/header 224 28 2336 56
+root/shell/workspace/header/bar/act-0 1696 40 74 32
+root/shell/workspace/header/bar/act-1 1779 40 158 32
+root/shell/workspace/header/bar/act-2 1947 40 158 32
+root/shell/workspace/header/bar/act-3 2115 40 119 32
+root/shell/workspace/header/bar/act-4 2244 40 145 32
+root/shell/workspace/header/bar/act-5 2399 40 145 32
+root/shell/workspace/scanner-view/tabs-bar 240 100 2304 36
+root/shell/workspace/scanner-view/scan-find 240 148 2304 32
+root/shell/workspace/scanner-view/head-1 240 192 2304 32
+root/shell/workspace/scanner-view/grid-slot-1 240 236 2304 442
+root/shell/workspace/scanner-view/ctr-1 240 690 2304 20
+root/shell/workspace/scanner-view/head-2 240 722 2304 32
+root/shell/workspace/scanner-view/grid-slot-2 240 766 2304 232
+root/shell/workspace/scanner-view/ctr-2 240 1010 2304 20
+root/shell/workspace/status-bar 224 1053 2336 27
+
+[builder 1024x768]
+root/titlebar 0 0 1024 28
+root/shell/sidebar 0 28 68 740
+root/shell/workspace/header 68 28 956 56
+root/shell/workspace/header/bar/act-0 502 40 151 32
+root/shell/workspace/header/bar/act-1 663 40 171 32
+root/shell/workspace/header/bar/act-2 844 40 164 32
+root/shell/workspace/header/bar/act-3 -
+root/shell/workspace/header/bar/act-4 -
+root/shell/workspace/header/bar/act-5 -
+root/shell/workspace/builder-view/builder-form 84 100 924 279
+root/shell/workspace/builder-view/grid-slot-1 84 391 924 142
+root/shell/workspace/builder-view/grid-slot-2 84 545 924 142
+root/shell/workspace/builder-view/b-counters 84 699 924 15
+root/shell/workspace/status-bar 68 741 956 27
+
+[builder 1440x900]
+root/titlebar 0 0 1440 28
+root/shell/sidebar 0 28 224 872
+root/shell/workspace/header 224 28 1216 56
+root/shell/workspace/header/bar/act-0 918 40 151 32
+root/shell/workspace/header/bar/act-1 1079 40 171 32
+root/shell/workspace/header/bar/act-2 1260 40 164 32
+root/shell/workspace/header/bar/act-3 -
+root/shell/workspace/header/bar/act-4 -
+root/shell/workspace/header/bar/act-5 -
+root/shell/workspace/builder-view/builder-form 240 100 1184 279
+root/shell/workspace/builder-view/grid-slot-1 240 391 1184 202
+root/shell/workspace/builder-view/grid-slot-2 240 605 1184 172
+root/shell/workspace/builder-view/b-counters 240 789 1184 15
+root/shell/workspace/status-bar 224 873 1216 27
+
+[builder 1920x1080]
+root/titlebar 0 0 1920 28
+root/shell/sidebar 0 28 224 1052
+root/shell/workspace/header 224 28 1696 56
+root/shell/workspace/header/bar/act-0 1398 40 151 32
+root/shell/workspace/header/bar/act-1 1559 40 171 32
+root/shell/workspace/header/bar/act-2 1740 40 164 32
+root/shell/workspace/header/bar/act-3 -
+root/shell/workspace/header/bar/act-4 -
+root/shell/workspace/header/bar/act-5 -
+root/shell/workspace/builder-view/builder-form 240 100 1664 279
+root/shell/workspace/builder-view/grid-slot-1 240 391 1664 322
+root/shell/workspace/builder-view/grid-slot-2 240 725 1664 232
+root/shell/workspace/builder-view/b-counters 240 969 1664 15
+root/shell/workspace/status-bar 224 1053 1696 27
+
+[builder 2560x1080]
+root/titlebar 0 0 2560 28
+root/shell/sidebar 0 28 224 1052
+root/shell/workspace/header 224 28 2336 56
+root/shell/workspace/header/bar/act-0 2038 40 151 32
+root/shell/workspace/header/bar/act-1 2199 40 171 32
+root/shell/workspace/header/bar/act-2 2380 40 164 32
+root/shell/workspace/header/bar/act-3 -
+root/shell/workspace/header/bar/act-4 -
+root/shell/workspace/header/bar/act-5 -
+root/shell/workspace/builder-view/builder-form 240 100 2304 279
+root/shell/workspace/builder-view/grid-slot-1 240 391 2304 322
+root/shell/workspace/builder-view/grid-slot-2 240 725 2304 232
+root/shell/workspace/builder-view/b-counters 240 969 2304 15
+root/shell/workspace/status-bar 224 1053 2336 27
+
+[statistics 1024x768]
+root/titlebar 0 0 1024 28
+root/shell/sidebar 0 28 68 740
+root/shell/workspace/header 68 28 956 52
+root/shell/workspace/header/bar/act-0 -
+root/shell/workspace/header/bar/act-1 -
+root/shell/workspace/header/bar/act-2 -
+root/shell/workspace/header/bar/act-3 -
+root/shell/workspace/header/bar/act-4 -
+root/shell/workspace/header/bar/act-5 -
+root/shell/workspace/stats-view/kpi-row 84 96 924 89
+root/shell/workspace/stats-view/completion-card 84 199 924 108
+root/shell/workspace/stats-view/stats-table 84 321 924 142
+root/shell/workspace/status-bar 68 741 956 27
+
+[statistics 1440x900]
+root/titlebar 0 0 1440 28
+root/shell/sidebar 0 28 224 872
+root/shell/workspace/header 224 28 1216 52
+root/shell/workspace/header/bar/act-0 -
+root/shell/workspace/header/bar/act-1 -
+root/shell/workspace/header/bar/act-2 -
+root/shell/workspace/header/bar/act-3 -
+root/shell/workspace/header/bar/act-4 -
+root/shell/workspace/header/bar/act-5 -
+root/shell/workspace/stats-view/kpi-row 240 96 1184 89
+root/shell/workspace/stats-view/completion-card 240 199 1184 108
+root/shell/workspace/stats-view/stats-table 240 321 1184 142
+root/shell/workspace/status-bar 224 873 1216 27
+
+[statistics 1920x1080]
+root/titlebar 0 0 1920 28
+root/shell/sidebar 0 28 224 1052
+root/shell/workspace/header 224 28 1696 52
+root/shell/workspace/header/bar/act-0 -
+root/shell/workspace/header/bar/act-1 -
+root/shell/workspace/header/bar/act-2 -
+root/shell/workspace/header/bar/act-3 -
+root/shell/workspace/header/bar/act-4 -
+root/shell/workspace/header/bar/act-5 -
+root/shell/workspace/stats-view/kpi-row 240 96 1664 89
+root/shell/workspace/stats-view/completion-card 240 199 1664 108
+root/shell/workspace/stats-view/stats-table 240 321 1664 142
+root/shell/workspace/status-bar 224 1053 1696 27
+
+[statistics 2560x1080]
+root/titlebar 0 0 2560 28
+root/shell/sidebar 0 28 224 1052
+root/shell/workspace/header 224 28 2336 52
+root/shell/workspace/header/bar/act-0 -
+root/shell/workspace/header/bar/act-1 -
+root/shell/workspace/header/bar/act-2 -
+root/shell/workspace/header/bar/act-3 -
+root/shell/workspace/header/bar/act-4 -
+root/shell/workspace/header/bar/act-5 -
+root/shell/workspace/stats-view/kpi-row 240 96 2304 89
+root/shell/workspace/stats-view/completion-card 240 199 2304 108
+root/shell/workspace/stats-view/stats-table 240 321 2304 142
+root/shell/workspace/status-bar 224 1053 2336 27

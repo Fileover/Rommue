@@ -1,0 +1,306 @@
+/// Layout snapshot tests: where the main parts of each view land on common screen ratios.
+///
+/// Each view is drawn with `poraui.scene.Harness` (no window) at 4:3, 16:10, 16:9 and 21:9, and
+/// the position and size of its main parts are written as text, one line per part:
+/// `path x y w h` in points, or `path -` when the part is not drawn at that size.
+///
+/// The text is compared with `gui/testdata/layout-<os>.txt`. There is one file per OS, because
+/// text metrics differ between systems and macOS keeps a title strip at the top. On a mismatch the
+/// test writes what it drew to `gui/testdata/layout-<os>.actual.txt` and lists the changed lines.
+/// To accept a change, run the tests with ROMMUE_UPDATE_SNAPSHOTS=1 and commit the file.
+///
+/// The same run also checks rules that hold on every OS (see `layout_rule_problems`).
+namespace gui
+
+priv const SNAP_VIEWS: [str; 4] = ["profiles", "scanner", "builder", "statistics"]
+priv const SNAP_W: [f32; 4] = [1024.0, 1440.0, 1920.0, 2560.0]
+priv const SNAP_H: [f32; 4] = [768.0, 900.0, 1080.0, 1080.0]
+priv const WS: str = "root/shell/workspace"
+
+/// Operating system name used in snapshot file names.
+priv fn snapshot_os() -> str {
+    if std.os.macos() { "macos" } else if std.os.windows() { "windows" } else { "linux" }
+}
+
+/// DAT with `games` sets of six ROMs each. Digests come from fixed bytes, so runs match.
+priv fn fixture_dat_xml(name: str, games: u64) -> str {
+    let out: str = "<datafile><header><name>$name</name><description>$name - ROM sets</description><version>1</version></header>"
+    for g in 0..games {
+        out.push("<game name=\"g$g\"><description>$name Game $g</description>")
+        for r in 0..6 {
+            let d: rom.Digests = rom.hash_bytes(std.bytes.of_str("$name-$g-$r"), rom.HashPlan {})
+            out.push("<rom name=\"$g-r$r.bin\" size=\"${d.size}\" crc=\"${d.crc}\"/>")
+        }
+        out.push("</game>")
+    }
+    out.push("</datafile>")
+    out
+}
+
+/// Library with three imported profiles, the first with enough sets to fill any window.
+priv fn make_fixture_library(root: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let data_dir: str = rom.join_path(root, "data")
+    let names: [str; 3] = ["Alpha Arcade", "Beta Console", "Gamma Handheld"]
+    let games: [u64; 3] = [80, 30, 12]
+    let state: app.State = app.new_state(data_dir.clone())
+    for i in 0..3 {
+        let dat: str = rom.join_path(root, "fixture-$i.dat")
+        put_test_file(dat.clone(), fixture_dat_xml(names[i], games[i]))?
+        app.update(mut state, app.Msg.PathChosen { purpose: .ImportDat, path: dat })
+    }
+    assert state.library.profiles.len() == 3
+    data_dir
+}
+
+/// Round to whole points; the sign is kept so a part pushed off the window shows up.
+priv fn pt(value: f32) -> str {
+    let r: f32 = std.f32.round(value)
+    if r < 0.0 { "-${(0.0 - r).to_u64()}" } else { "${r.to_u64()}" }
+}
+
+/// Parts recorded for a view, as key paths from the root.
+priv fn snapshot_paths(view: str) -> Vec<str> {
+    let paths: Vec<str> = ["root/titlebar", "root/shell/sidebar", "$WS/header"]
+    for i in 0..6 {
+        paths.push("$WS/header/bar/act-$i")
+    }
+    if view == "profiles" {
+        let p: str = "$WS/profiles-view"
+        paths.push("$p/find-bar")
+        paths.push("$p/profiles-table")
+        for c in 0..PROFILE_COL_COUNT {
+            paths.push("$p/profiles-table/head/#$c")
+        }
+        paths.push("$p/counters-card")
+    } else if view == "scanner" {
+        let p: str = "$WS/scanner-view"
+        for part in ["tabs-bar", "scan-find", "head-1", "grid-slot-1", "ctr-1", "head-2", "grid-slot-2", "ctr-2"] {
+            paths.push("$p/$part")
+        }
+    } else if view == "builder" {
+        let p: str = "$WS/builder-view"
+        for part in ["builder-form", "grid-slot-1", "grid-slot-2", "b-counters"] {
+            paths.push("$p/$part")
+        }
+    } else {
+        let p: str = "$WS/stats-view"
+        for part in ["kpi-row", "completion-card", "stats-table"] {
+            paths.push("$p/$part")
+        }
+    }
+    paths.push("$WS/status-bar")
+    paths
+}
+
+priv fn rect_line(path: str, found: Option<ui.Rect>) -> str {
+    match found {
+        .Some(r) => "$path ${pt(r.x)} ${pt(r.y)} ${pt(r.w)} ${pt(r.h)}",
+        .None => "$path -",
+    }
+}
+
+priv fn bottom(r: ui.Rect) -> f32 { r.y + r.h }
+
+/// Rules that hold on every OS. Each problem is one readable line; none means the layout is right.
+priv fn layout_rule_problems(h: poraui.scene.Harness<Gui, Event>, view: str, w: f32, hgt: f32) -> Vec<str> {
+    let problems: Vec<str> = []
+    let tag: str = "$view ${pt(w)}x${pt(hgt)}"
+    let row_h: f32 = row_height(h.model.density)
+
+    // Nothing drawn outside the window.
+    for path in snapshot_paths(view) {
+        if h.find(path) is .Some(r) {
+            if r.x < -0.5 || r.y < -0.5 || r.x + r.w > w + 0.5 || bottom(r) > hgt + 0.5 {
+                problems.push("$tag: $path is outside the window (${rect_line(path, .Some(r))})")
+            }
+        }
+    }
+
+    // The sidebar is an icon rail below RAIL_BELOW_W and full width from there on.
+    if h.find("root/shell/sidebar") is .Some(side) {
+        if std.f32.abs(side.w - sidebar_width(w)) > 1.0 {
+            problems.push("$tag: sidebar is ${pt(side.w)} pt wide, expected ${pt(sidebar_width(w))}")
+        }
+    } else {
+        problems.push("$tag: no sidebar")
+    }
+
+    // The macOS title strip is there exactly when titlebar_h() says so.
+    if h.find("root/titlebar").is_some() != (titlebar_h() > 0.0) {
+        problems.push("$tag: title strip does not match titlebar_h()")
+    }
+
+    // The status bar sits on the bottom edge.
+    let .Some(status) = h.find("$WS/status-bar") else {
+        problems.push("$tag: no status bar")
+        return problems
+    }
+    if std.f32.abs(bottom(status) - hgt) > 1.0 {
+        problems.push("$tag: status bar ends at ${pt(bottom(status))}, not at the window bottom")
+    }
+    // It keeps to one line, whatever the width and the data path.
+    if std.f32.abs(status.h - STATUS_H) > 2.0 {
+        problems.push("$tag: status bar is ${pt(status.h)} pt tall, expected one line (${pt(STATUS_H)})")
+    }
+
+    // Tables fill the height: what is left above the status bar is less than one row
+    // plus the view padding (allowance: a second row, for chrome estimates).
+    let slack: f32 = VIEW_PAD + row_h * 2.0 + 1.0
+    let last_path: str = if view == "profiles" {
+        "$WS/profiles-view/counters-card"
+    } else if view == "scanner" {
+        "$WS/scanner-view/ctr-2"
+    } else if view == "builder" {
+        "$WS/builder-view/b-counters"
+    } else {
+        // Statistics lists one row per profile, so a short list ends early by design.
+        ""
+    }
+    if !last_path.is_empty() {
+        if h.find(last_path) is .Some(last) {
+            let gap: f32 = status.y - bottom(last)
+            if gap < -0.5 {
+                problems.push("$tag: $last_path runs ${pt(0.0 - gap)} pt under the status bar")
+            } else if gap > slack {
+                problems.push("$tag: ${pt(gap)} pt left empty under $last_path (at most ${pt(slack)})")
+            }
+        } else {
+            problems.push("$tag: no $last_path")
+        }
+    }
+
+    if view == "profiles" {
+        // Description (column 0) takes the widest share, and wide windows add columns.
+        let head: str = "$WS/profiles-view/profiles-table/head"
+        let shown: u64 = 0
+        let desc_w: f32 = 0.0
+        let widest_other: f32 = 0.0
+        for c in 0..PROFILE_COL_COUNT {
+            if h.find("$head/#$c") is .Some(r) {
+                shown += 1
+                if c == 0 { desc_w = r.w } else { widest_other = std.f32.max(widest_other, r.w) }
+            }
+        }
+        if desc_w <= widest_other {
+            problems.push("$tag: Description column (${pt(desc_w)} pt) is not the widest")
+        }
+        if w >= 2560.0 && shown < PROFILE_COL_COUNT {
+            problems.push("$tag: only $shown of $PROFILE_COL_COUNT Profiles columns shown on a wide window")
+        }
+    } else if view == "scanner" {
+        // Sets above ROMs, with the sets list taller (Romulus splits about 70/30).
+        let p: str = "$WS/scanner-view"
+        if h.find("$p/grid-slot-1") is .Some(sets) {
+            if h.find("$p/grid-slot-2") is .Some(roms) {
+                if sets.h <= roms.h {
+                    problems.push("$tag: sets list (${pt(sets.h)} pt) is not taller than the ROMs list (${pt(roms.h)} pt)")
+                }
+                if sets.y >= roms.y {
+                    problems.push("$tag: sets list is not above the ROMs list")
+                }
+            } else {
+                problems.push("$tag: no ROMs list")
+            }
+        } else {
+            problems.push("$tag: no sets list")
+        }
+    }
+    problems
+}
+
+/// First differing lines of two snapshots, for the failure message.
+priv fn snapshot_diff(expected: str, actual: str, most: u64) -> Vec<str> {
+    let want: Vec<str> = expected.trim_end().split("\n")
+    let got: Vec<str> = actual.trim_end().split("\n")
+    let out: Vec<str> = []
+    let n: u64 = std.num.max(want.len(), got.len())
+    for i in 0..n {
+        let a: str = if i < want.len() { want[i].trim_end() } else { "(none)" }
+        let b: str = if i < got.len() { got[i].trim_end() } else { "(none)" }
+        if a != b {
+            if out.len() >= most {
+                out.push("...")
+                break
+            }
+            out.push("line ${i + 1}:\n  - $a\n  + $b")
+        }
+    }
+    out
+}
+
+/// Folder of the snapshot files, whether tests run from the workspace or from `gui/`.
+priv fn testdata_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("gui/layout.blood") ?? false { "gui/testdata" } else { "testdata" }
+}
+
+priv fn run_layout_snapshots(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let data_dir: str = make_fixture_library(root)?
+    let os: str = snapshot_os()
+    let snapshot: str = "# Rommue layout snapshot ($os). Regenerate: ROMMUE_UPDATE_SNAPSHOTS=1 blood test -k layout\n"
+    let problems: Vec<str> = []
+    for view in SNAP_VIEWS {
+        for s in 0..SNAP_W.len() {
+            let w: f32 = SNAP_W[s]
+            let hgt: f32 = SNAP_H[s]
+            let g: Gui = new_gui(app.new_state(data_dir.clone()), true)
+            apply_initial_scene(mut g, view, "")
+            let h: poraui.scene.Harness<Gui, Event> = poraui.scene.Harness.open<Gui, Event>(move g, w, hgt, true)
+            h.redraw()
+            h.redraw()
+            snapshot.push("\n[$view ${pt(w)}x${pt(hgt)}]\n")
+            for path in snapshot_paths(view) {
+                snapshot.push(rect_line(path, h.find(path)))
+                snapshot.push("\n")
+            }
+            for p in layout_rule_problems(h, view, w, hgt) {
+                problems.push(p.clone())
+            }
+        }
+    }
+
+    let dir: str = testdata_dir()
+    let golden: str = rom.join_path(dir, "layout-$os.txt")
+    let actual_path: str = rom.join_path(dir, "layout-$os.actual.txt")
+    let updating: bool = std.sys.Env.var("ROMMUE_UPDATE_SNAPSHOTS") is .Some(flag) && flag == "1"
+    if updating {
+        put_test_file(golden.clone(), snapshot.clone())?
+        std.sys.Stdio.eprintln("layout snapshot written to $golden")
+    } else if !std.sys.Fs.exists(golden.clone())? {
+        put_test_file(actual_path.clone(), snapshot.clone())?
+        problems.push("no snapshot for $os yet: review $actual_path and save it as $golden (or run with ROMMUE_UPDATE_SNAPSHOTS=1)")
+    } else {
+        let expected: str = std.sys.Fs.read_text(golden.clone())?
+        let diff: Vec<str> = snapshot_diff(expected.replace("\r\n", "\n"), snapshot.clone(), 20)
+        if !diff.is_empty() {
+            put_test_file(actual_path.clone(), snapshot.clone())?
+            problems.push("layout differs from $golden (full output in $actual_path):")
+            for d in diff {
+                problems.push(d.clone())
+            }
+        } else if std.sys.Fs.exists(actual_path.clone())? {
+            std.sys.Fs.remove(actual_path)?
+        }
+    }
+
+    for p in problems {
+        std.sys.Stdio.eprintln("layout: $p")
+    }
+    assert problems.is_empty()
+}
+
+test "layout snapshots on four screen ratios" {
+    provide { std.sys.Host } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue-layout")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        run_layout_snapshots(temp.path())?
+    }
+}
+
+test "snapshot diff lists changed lines" {
+    let diff: Vec<str> = snapshot_diff("a\nb\nc\n", "a\nB\nc\nd\n", 5)
+    assert diff.len() == 2
+    assert diff[0] == "line 2:\n  - b\n  + B"
+    assert diff[1] == "line 4:\n  - (none)\n  + d"
+    assert snapshot_diff("x\r\n", "x\n", 5).is_empty()
+    assert snapshot_diff("x", "x\n", 5).is_empty()
+}

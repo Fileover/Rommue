@@ -566,10 +566,17 @@ priv fn draw_status_bar(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
     let t: poraui.theme.Theme = g.theme
     poraui.surface(mut v, "status-bar", t, .Secondary, ui.Box {
         w: .Fill,
-        pad: ui.Insets.xy(14.0, 6.0),
+        h: .Fixed(STATUS_H),
+        pad: ui.Insets.xy(14.0, 0.0),
+        align: .Center,
     }) { mut v =>
-        v.row("status-row", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
-            poraui.text(mut v, "db", screen.status_left, t, poraui.Text { muted: true, size: t.font_xs })
+        v.row("status-row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            // One line on any width: the data path gets what the right-hand message leaves, and a
+            // long path loses its start so the file name stays visible.
+            let msg_w: f32 = v.measure_text(screen.status_right, ui.Font { size_pt: t.font_xs, face: ui.FACE_MEDIUM, explicit_face: true })
+            let spin_w: f32 = if app.busy(g.core) { 24.0 } else { 0.0 }
+            let path_w: f32 = std.f32.max(40.0, content_width(v.width()) - 28.0 - msg_w - spin_w - 24.0)
+            poraui.text(mut v, "db", screen.status_left, t, poraui.Text { muted: true, size: t.font_xs, width: .Fixed(path_w), truncate: .EllipsisStart })
             v.spacer("gap", .Fill, .Hug)
             if app.busy(g.core) {
                 poraui.spinner(mut v, "busy-spin", "Working", t, .Accent, 14.0)

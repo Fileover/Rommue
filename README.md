@@ -101,6 +101,23 @@ dist/rommue --data DIR --view scanner --size 2560x1080 --snap scanner-ultrawide.
 `--view` is `profiles`, `scanner`, `builder` or `statistics`; `--dialog settings|help|scan` opens a
 dialog; `--theme light` switches the theme.
 
+### Layout snapshots
+
+`gui/layout_snapshot_tests.blood` draws each view without a window at 1024x768, 1440x900, 1920x1080
+and 2560x1080 and compares where its parts land with `gui/testdata/layout-<os>.txt`. There is one
+file per OS (macOS, Windows, Linux), because text metrics differ and macOS keeps a title strip. It
+also checks rules that hold everywhere: nothing outside the window, the status bar on one line at
+the bottom, tables filling the height, the sidebar rail below 1200 pt, sets above ROMs.
+
+When a layout change is intended, accept it and commit the file:
+
+```sh
+ROMMUE_UPDATE_SNAPSHOTS=1 blood test -k layout
+```
+
+A failed run writes what it drew to `gui/testdata/layout-<os>.actual.txt`; CI uploads it as the
+`layout-snapshot-<target>` artifact, so a Windows or Linux snapshot can be updated from a Mac.
+
 ## Layout and replacing the interface
 
 ```text

@@ -2,3 +2,6 @@ dist/
 data/
 rommue-data/
 .blood/
+
+# Layout snapshot output from a failed run (see gui/layout_snapshot_tests.blood)
+*.actual.txt
