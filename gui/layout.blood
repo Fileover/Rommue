@@ -56,6 +56,18 @@ pub const COUNTERS_ROW_H: f32 = 24.0
 pub const HEADING_H: f32 = 28.0
 pub const TABS_H: f32 = 36.0
 
+/// On macOS the window's title bar is transparent and drawn over the content (pkg/ui uses a
+/// full-size content view), so the shell keeps this strip free for the window buttons and for
+/// dragging the window. Other systems draw their own title bar outside the content.
+pub fn titlebar_h() -> f32 {
+    if std.os.macos() { 28.0 } else { 0.0 }
+}
+
+/// Window height below the macOS title strip.
+pub fn content_height(window_h: f32) -> f32 {
+    std.f32.max(0.0, window_h - titlebar_h())
+}
+
 /// Below this window width the sidebar collapses to an icon rail.
 pub const RAIL_BELOW_W: f32 = 1200.0
 pub const SIDEBAR_WIDE_W: f32 = 224.0

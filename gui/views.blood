@@ -268,7 +268,7 @@ priv fn draw_profiles_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
             let avail_w: f32 = std.f32.max(540.0, content_width(v.width()) - 16.0)
             let row_h: f32 = row_height(g.density)
             let chrome: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + FIELD_H + VIEW_GAP * 2.0 + TABLE_CHROME_H + COUNTERS_CARD_H
-            let visible_rows: u64 = rows_fitting(v.height() - chrome, row_h, 3)
+            let visible_rows: u64 = rows_fitting(content_height(v.height()) - chrome, row_h, 3)
             for panel in screen.panels {
                 if panel is .Grid { table, .. } {
                     draw_profiles_table(mut v, g, table, visible_rows, row_h, avail_w)
@@ -310,7 +310,7 @@ priv fn draw_scanner_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
     // Sets above, ROMs below, splitting the window height the way Romulus does (about 70/30).
     let row_h: f32 = row_height(g.density)
     let scan_chrome: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + TABS_H + FIELD_H + HEADING_H * 2.0 + TABLE_CHROME_H * 2.0 + COUNTERS_ROW_H * 2.0 + VIEW_GAP * 7.0
-    let (set_rows, rom_rows) = split_rows(rows_fitting(v.height() - scan_chrome, row_h, 9), 0.3, 5, 4)
+    let (set_rows, rom_rows) = split_rows(rows_fitting(content_height(v.height()) - scan_chrome, row_h, 9), 0.3, 5, 4)
     v.col("scanner-view", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
         // Tab bar + filter toggles (from screen.rail)
         v.row("tabs-bar", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
@@ -446,7 +446,7 @@ priv fn draw_builder_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
     }
     let progress_h: f32 = if has_progress { 76.0 + VIEW_GAP } else { 0.0 }
     let used: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + builder_form_height(screen, v.width()) + progress_h + (TABLE_CHROME_H + VIEW_GAP) * grids.to_f32() + COUNTERS_ROW_H + VIEW_GAP
-    let total_rows: u64 = rows_fitting(v.height() - used, row_h, 6)
+    let total_rows: u64 = rows_fitting(content_height(v.height()) - used, row_h, 6)
     let (set_rows, file_rows) = if grids >= 2 { split_rows(total_rows, 0.4, 3, 3) } else { (total_rows, 0u64) }
     let grid_seen: u64 = 0
     v.scroll("builder-view", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
@@ -556,7 +556,7 @@ priv fn draw_statistics_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) 
                 let kpi_cols: f32 = std.f32.clamp(std.f32.floor((content_width(v.width()) + 12.0) / 192.0), 1.0, 4.0)
                 let kpi_h: f32 = std.f32.ceil(4.0 / kpi_cols) * 96.0
                 let used: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + kpi_h + 112.0 + TABLE_CHROME_H + 14.0 * 2.0
-                draw_table_box(mut v, g, table, rows_fitting(v.height() - used, row_h, 5), row_h)
+                draw_table_box(mut v, g, table, rows_fitting(content_height(v.height()) - used, row_h, 5), row_h)
             }
         }
     }
@@ -585,7 +585,7 @@ pub fn draw_app(g: Gui, mut v: ui.View<Event>) {
     let t: poraui.theme.Theme = g.theme
     let bg: ui.Style = ui.Style { bg: .Some(poraui.ink(t.background)) }
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(bg) }) { mut v =>
-        v.row("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("shell", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: titlebar_h() } }) { mut v =>
             draw_sidebar(g, screen, mut v)
             v.col("workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 draw_header(g, screen, mut v)
@@ -596,6 +596,12 @@ pub fn draw_app(g: Gui, mut v: ui.View<Event>) {
                     .Statistics => draw_statistics_view(g, screen, mut v),
                 }
                 draw_status_bar(g, screen, mut v)
+            }
+        }
+        // macOS: title over the free strip the window buttons sit in (see `titlebar_h`).
+        if titlebar_h() > 0.0 {
+            v.row("titlebar", ui.Box { w: .Fill, h: .Fixed(titlebar_h()), align: .Center, justify: .Center }) { mut v =>
+                poraui.text(mut v, "title", "${app.APP_NAME} ${app.APP_VERSION}", t, poraui.Text { muted: true, size: t.font_xs, face: ui.FACE_MEDIUM })
             }
         }
         // Global keyboard navigation shortcuts (disabled while a modal is open).
