@@ -214,9 +214,32 @@ jobs:
               fixed_listing = run_cli("list")
               assert "1/1" in fixed_listing, f"Expected 1/1 after fix: {fixed_listing}"
 
+              # Offscreen GUI screenshots on common screen ratios: 4:3, 16:10, 16:9 and 21:9.
+              shots = pathlib.Path("screenshots")
+              shots.mkdir(exist_ok=True)
+              for size in ("1024x768", "1440x900", "1920x1080", "2560x1080"):
+                  for view in ("profiles", "scanner"):
+                      out = shots / f"{view}-{size}.png"
+                      res = subprocess.run(
+                          [gui, "--data", str(store), "--view", view, "--size", size, "--snap", str(out)],
+                          text=True,
+                          capture_output=True,
+                      )
+                      assert res.returncode == 0, f"GUI snapshot failed ({view} {size}): {res.stderr}"
+                      head = out.read_bytes()[:8] if out.is_file() else b""
+                      assert head == b"\x89PNG\r\n\x1a\n", f"Not a PNG: {out}"
+                      print(f"Wrote {out}")
+
       - name: Upload portable binaries
         uses: actions/upload-artifact@v4
         with:
           name: rommue-${{ matrix.target }}
           path: ${{ matrix.artifacts }}
+          if-no-files-found: error
+
+      - name: Upload GUI screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ matrix.target }}
+          path: screenshots/*.png
           if-no-files-found: error

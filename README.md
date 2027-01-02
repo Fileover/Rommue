@@ -65,7 +65,8 @@ Linux has no native file dialog in `pkg/ui`: Rommue asks for the path in its own
 
 ## Use
 
-1. **Profiles** > *Import DAT* (Logiqx XML, MAME `-listxml`, software list or clrmamepro).
+1. **Profiles** > *Import DAT* (Logiqx XML, MAME `-listxml`, software list or clrmamepro), or drop
+   `.dat`, `.xml`, `.zip`, `.rar` or `.7z` files on the Profiles screen (Windows).
 2. Select the profile > *Load selected profiles* (or double-click it).
 3. **Scanner** > *Scan* > *Add folder* > *Start*.
 4. Review the log, then *Apply fixes*.
@@ -73,6 +74,10 @@ Linux has no native file dialog in `pkg/ui`: Rommue asks for the path in its own
 Replaced and unneeded archives are moved to the backup folder, never deleted. A folder that holds
 the backup or data folder is skipped by the scan. *Rebuild from path* takes missing ROMs from
 another folder and does not modify the files there. Run the first fix on a copy of your collection.
+
+Tables fill the window on any screen ratio. *Row density* at the bottom of the sidebar picks
+Dense, Normal or Roomy rows; wide windows add more Profiles columns, and Profiles columns can be
+dragged to resize. Both are saved in `library.json`.
 
 Data folder, first match wins: `--data DIR`, `ROMMUE_DATA`, `~/Library/Application Support/Rommue` when
 running from a macOS app bundle (`Rommue.app`), or a portable `data` folder next to the executable
@@ -87,12 +92,21 @@ rommue-cli [--data DIR] scan <profile> [rom-folder...]
 rommue-cli [--data DIR] fix <profile> [rom-folder...]
 ```
 
+Offscreen screenshots, to check a layout without opening a window:
+
+```sh
+dist/rommue --data DIR --view scanner --size 2560x1080 --snap scanner-ultrawide.png
+```
+
+`--view` is `profiles`, `scanner`, `builder` or `statistics`; `--dialog settings|help|scan` opens a
+dialog; `--theme light` switches the theme.
+
 ## Layout and replacing the interface
 
 ```text
 core/  namespace rom     DAT parsing, hashing, archives, scan, fix, DAT builder, storage
 app/   namespace app     screens, messages and effects; no widget toolkit
-gui/   namespace gui     window adapter on Blood's pkg/ui
+gui/   namespace gui     desktop shell on PoraUI and Blood's pkg/ui, plus native file dialogs
 cli/   namespace romcli  text adapter over the same contract
 ```
 

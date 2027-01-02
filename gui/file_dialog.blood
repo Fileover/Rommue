@@ -1,6 +1,6 @@
 /// Native file/folder dialog FFI wrapper, avoiding upstream `ui.desktop` (Blood issue #214).
-/// Windows uses Win32 COM (`native/dialogs_win.c`), macOS uses NSOpenPanel/NSSavePanel
-/// (`native/dialogs_mac.m`); Linux returns `-1` so Rommue falls back to its in-app `PathInput` modal.
+/// Windows uses Win32 COM (`native/dialogs_win.c`), macOS uses AppKit panels (`native/dialogs_mac.m`);
+/// Linux returns `-1` so Rommue falls back to its in-app `PathInput` modal.
 namespace gui
 
 priv const DIALOG_MODE_OPEN_FILE: u32 = 0u32
@@ -19,7 +19,13 @@ pub extern service DialogSys {
         mut out_len: u64,
     ) -> i32 = "rommue_pick_path"
     @target(os = "windows", os = "linux", os = "macos")
-    fn apply_window_icon(host_handle: u64) = "rommue_apply_window_icon"
+    fn drop_attach(host_handle: u64) -> i32 = "rommue_drop_attach"
+    @target(os = "windows", os = "linux", os = "macos")
+    fn drop_enable(enabled: u32) = "rommue_drop_enable"
+    @target(os = "windows", os = "linux", os = "macos")
+    fn drop_poll(mut out_buf: [u8], mut out_len: u64) -> i32 = "rommue_drop_poll"
+    @target(os = "windows", os = "linux", os = "macos")
+    fn drop_detach() = "rommue_drop_detach"
 }
 
 priv fn join_exts(extensions: Vec<str>) -> str {
@@ -72,6 +78,37 @@ pub fn pick_save_file(mut g: Gui, purpose: app.Purpose, title: str, suggested: s
     invoke_picker(mut g, purpose, DIALOG_MODE_SAVE_FILE, title, suggested, "")
 }
 
-pub fn apply_window_icon(host: u64) needs { DialogSys } {
-    DialogSys.apply_window_icon(host)
+pub fn drop_attach(host: u64) -> bool needs { DialogSys } {
+    DialogSys.drop_attach(host) != 0
+}
+
+pub fn drop_enable(enabled: bool) needs { DialogSys } {
+    DialogSys.drop_enable(if enabled { 1u32 } else { 0u32 })
+}
+
+pub fn poll_dropped_files() -> Vec<str> needs { DialogSys } {
+    let paths: Vec<str> = []
+    let out: buf<u8> = std.buf.filled<u8>(DIALOG_BUF_CAP, 0u8)
+    loop {
+        let out_len: u64 = 0u64
+        let rc: i32 = {
+            let into: [u8] = std.buf.slice_mut<u8>(mut out, 0u64, DIALOG_BUF_CAP)
+            DialogSys.drop_poll(mut into, mut out_len)
+        }
+        if rc == 0 {
+            break
+        }
+        if rc > 0 && out_len > 0u64 && out_len <= DIALOG_BUF_CAP {
+            let bytes: [u8] = std.buf.slice<u8>(out, 0u64, out_len)
+            let path: str = std.bytes.to_str(bytes) ?? ""
+            if !path.is_empty() {
+                paths.push(move path)
+            }
+        }
+    }
+    paths
+}
+
+pub fn drop_detach() needs { DialogSys } {
+    DialogSys.drop_detach()
 }

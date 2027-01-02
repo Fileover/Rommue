@@ -129,6 +129,9 @@ pub enum Msg {
     Choose { field: FieldId, index: u64 },
     PickCategory { index: u64 },
     PathChosen { purpose: Purpose, path: str },
+    DropFiles { paths: Vec<str> },
+    SetProfileColumns { widths: Vec<u64> },
+    SetRowDensity { index: u64 },
     /// The toolkit has no native file dialog here: ask for the path inside the application.
     PickerUnavailable { purpose: Purpose },
     CloseMenu,
