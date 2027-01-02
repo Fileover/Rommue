@@ -40,6 +40,12 @@ priv fn draw_main(mut v: ui.View<Event>, s: Styles, g: Gui, screen: app.Screen, 
     let area: ui.Size = view_area(screen, vw, vh)
     v.col("main", ui.Box { w: .Fill, h: .Fill }, |mut v| {
         draw_keys(mut v, screen)
+        if titlebar_h() > 0.0 {
+            // macOS hides the window title, so the strip shows it between the window buttons.
+            v.row("titlebar", ui.Box { style: s.chrome, w: .Fill, h: .Fixed { pt: titlebar_h() }, align: .Center, justify: .Center }, |mut v| {
+                v.text("title", "${app.APP_NAME} ${app.APP_VERSION}", s.soft)
+            })
+        }
         v.row("toolbar", ui.Box { style: s.chrome, w: .Fill, h: .Fixed { pt: TOOLBAR_H }, align: .Center, gap: 2.0, pad: ui.Insets.xy(6.0, 0.0) }, |mut v| {
             for i in 0..screen.toolbar.len() {
                 toolbar_button(mut v, s, i, screen.toolbar[i])
