@@ -1,0 +1,244 @@
+/// End-to-end PoraUI workflow tests driven through `poraui.scene.Harness`.
+namespace gui
+
+priv fn put_test_file(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(rom.parent_of(path))?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(content))?
+}
+
+priv fn sample_dat_xml() -> str {
+    let a: rom.Digests = rom.hash_bytes(b"alpha data", rom.HashPlan {})
+    let b: rom.Digests = rom.hash_bytes(b"beta data", rom.HashPlan {})
+    let head: str = "<datafile><header><name>Sample</name><description>Sample set</description><version>7</version></header>"
+    let first: str = "<game name=\"alpha\"><description>Alpha Game</description><rom name=\"a.bin\" size=\"${a.size}\" crc=\"${a.crc}\"/></game>"
+    let second: str = "<game name=\"beta\"><description>Beta Game</description><rom name=\"b.bin\" size=\"${b.size}\" crc=\"${b.crc}\"/></game>"
+    "$head$first$second</datafile>"
+}
+
+priv fn click_and_pump(mut h: poraui.scene.Harness<Gui, Event>, path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    assert h.click(path)
+    let _ = pump_gui(mut h.model)
+    h.redraw()
+}
+
+priv fn settle_jobs(mut h: poraui.scene.Harness<Gui, Event>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    while app.busy(h.model.core) {
+        app.update(mut h.model.core, app.Msg.Tick)
+    }
+    sync_tables(mut h.model)
+    h.redraw()
+}
+
+priv fn drag_and_pump(mut h: poraui.scene.Harness<Gui, Event>, path: str, dx: f32) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let .Some(box) = h.find(path) else { assert false }
+    let x: f32 = box.x + box.w * 0.5
+    let y: f32 = box.y + box.h * 0.5
+    h.input(.Move { x, y })
+    h.input(.Down { x, y })
+    h.input(.Move { x: x + dx, y })
+    h.input(.Up { x: x + dx, y })
+    let _ = pump_gui(mut h.model)
+    h.redraw()
+}
+
+priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, rom.ArchiveError } {
+    let data_dir: str = rom.join_path(root, "data")
+    let dat_path: str = rom.join_path(root, "sample.dat")
+    let zip_src: str = rom.join_path(root, "zip-src")
+    let zip_path: str = rom.join_path(root, "dropped.zip")
+    let roms_dir: str = rom.join_path(root, "roms")
+    put_test_file(dat_path, sample_dat_xml())?
+    put_test_file(rom.join_path(zip_src, "dropped.dat"), sample_dat_xml())?
+    rom.create_archive(rom.find_seven_zip(""), zip_path, zip_src, "zip")?
+    put_test_file(rom.join_path(roms_dir, "wrong.bin"), "alpha data")?
+
+    let model: Gui = new_gui(app.new_state(data_dir), true)
+    let h: poraui.scene.Harness<Gui, Event> = poraui.scene.Harness.open<Gui, Event>(move model, 1360.0, 820.0, true)
+    h.redraw()
+
+    // Initial state: Dark + BloodRed, Profiles view, empty state, Navigator/Updater disabled.
+    assert h.model.theme.is_dark()
+    assert h.model.core.view == .Profiles
+    assert h.find("root/shell/workspace/profiles-view/empty-wrap/empty-profiles").is_some()
+    let nav_screen: app.Screen = app.screen(h.model.core)
+    assert !nav_screen.toolbar[3].enabled
+    assert !nav_screen.toolbar[4].enabled
+
+    // Toggle Dark <-> Light via sidebar button.
+    click_and_pump(mut h, "root/shell/sidebar/theme-toggle/action")
+    assert !h.model.theme.is_dark()
+    click_and_pump(mut h, "root/shell/sidebar/theme-toggle/action")
+    assert h.model.theme.is_dark()
+
+    // Import DAT through the empty-state button.
+    click_and_pump(mut h, "root/shell/workspace/profiles-view/empty-wrap/empty-profiles/actions/empty-import/action")
+    let effs: Vec<app.Effect> = app.take_effects(mut h.model.core)
+    assert effs.len() == 1
+    app.update(mut h.model.core, app.Msg.PathChosen { purpose: .ImportDat, path: dat_path })
+    sync_tables(mut h.model)
+    h.redraw()
+    assert h.model.core.rows.len() == 1
+    assert h.model.tables[table_index(.Profiles)].total() == 1
+
+    // Drag Profiles columns 1 and 2 to resize and confirm persistence on reload.
+    // Description fills the rest of the row, so it has no draggable divider.
+    let initial_widths: Vec<f32> = resolve_profile_widths(h.model.profile_widths, 1088.0)
+    assert h.find("root/shell/workspace/profiles-view/profiles-table/head/resize-0").is_some()
+    drag_and_pump(mut h, "root/shell/workspace/profiles-view/profiles-table/head/resize-1", 40.0)
+    drag_and_pump(mut h, "root/shell/workspace/profiles-view/profiles-table/head/resize-2", 30.0)
+    let expected_w1: u64 = std.f32.round(clamp_profile_col(1, initial_widths[1] + 40.0)).to_u64()
+    let expected_w2: u64 = std.f32.round(clamp_profile_col(2, initial_widths[2] + 30.0)).to_u64()
+    let reloaded: Gui = new_gui(app.new_state(data_dir), true)
+    assert reloaded.profile_widths.len() == PROFILE_COL_COUNT
+    assert std.f32.round(reloaded.profile_widths[1]).to_u64() == expected_w1
+    assert std.f32.round(reloaded.profile_widths[2]).to_u64() == expected_w2
+
+    // Dropping a .zip archive on Profiles imports its DAT and emits a toast notice.
+    handle_dropped_files(mut h.model, [zip_path.clone()])
+    h.redraw()
+    assert h.model.core.rows.len() == 2
+    assert !h.model.notices.is_empty()
+
+    // Select the first profile again before loading into Scanner.
+    app.update(mut h.model.core, app.Msg.RowClick { table: .Profiles, row: 0, toggle: false, range: false })
+    sync_tables(mut h.model)
+    h.redraw()
+
+    // Load selected profile into Scanner view via header action button.
+    click_and_pump(mut h, "root/shell/workspace/header/bar/act-0/action")
+    assert h.model.core.view == .Scanner
+    assert h.model.core.tabs.len() == 1
+    assert h.model.tables[table_index(.Sets)].total() == 2
+
+    // Drops while on Scanner view are ignored.
+    handle_dropped_files(mut h.model, [zip_path])
+    assert h.model.core.library.profiles.len() == 2
+
+    // Open Scan modal, add ROM folder, start scan, check log, apply fixes, and close.
+    click_and_pump(mut h, "root/shell/workspace/header/bar/act-0/action")
+    assert h.model.core.dialog == .Scan
+    app.update(mut h.model.core, app.Msg.PathChosen { purpose: .AddDirectory, path: roms_dir.clone() })
+    sync_tables(mut h.model)
+    h.redraw()
+    app.update(mut h.model.core, app.Msg.Run { command: .StartScan })
+    settle_jobs(mut h)
+    assert h.model.core.library.profiles[0].fixable_roms == 1
+    assert h.model.core.scan_dialog.plan.is_some()
+    // Ensure Log view is open (finish_scan may open it automatically when fixes are found).
+    if !h.model.core.scan_dialog.show_log {
+        app.update(mut h.model.core, app.Msg.Run { command: .ShowLog })
+        sync_tables(mut h.model)
+        h.redraw()
+    }
+    assert h.model.core.scan_dialog.show_log
+    assert h.model.tables[table_index(.Log)].total() >= 2
+    app.update(mut h.model.core, app.Msg.Run { command: .FixFound })
+    settle_jobs(mut h)
+    assert h.model.core.library.profiles[0].have_roms == 1
+    assert h.model.core.library.profiles[0].have_sets == 1
+    app.update(mut h.model.core, app.Msg.Run { command: .DialogClose })
+    sync_tables(mut h.model)
+    h.redraw()
+    assert h.model.core.dialog == .None
+
+    // Toggle Scanner missing-set filter and search.
+    app.update(mut h.model.core, app.Msg.Run { command: .ToggleEmpty })
+    sync_tables(mut h.model)
+    h.redraw()
+    assert h.model.tables[table_index(.Sets)].total() == 1
+    app.update(mut h.model.core, app.Msg.Run { command: .ToggleEmpty })
+    app.update(mut h.model.core, app.Msg.Edit { field: .Find, value: "beta" })
+    app.update(mut h.model.core, app.Msg.Run { command: .FindNext })
+    sync_tables(mut h.model)
+    h.redraw()
+    assert h.model.core.tabs[0].cursor == 1
+
+    // Statistics view renders KPIs and completion table.
+    click_and_pump(mut h, "root/shell/sidebar/nav-5/action")
+    assert h.model.core.view == .Statistics
+    assert h.find("root/shell/workspace/stats-view/completion-card/comp-row/rom-ring").is_some()
+    assert h.model.tables[table_index(.Statistics)].total() == 2
+
+    // Builder view: hash ROM folder and write XML DAT.
+    click_and_pump(mut h, "root/shell/sidebar/nav-2/action")
+    assert h.model.core.view == .Builder
+    app.update(mut h.model.core, app.Msg.PathChosen { purpose: .HashFolder, path: roms_dir })
+    settle_jobs(mut h)
+    assert h.model.core.builder.dat.games.len() == 1
+    app.update(mut h.model.core, app.Msg.Edit { field: .DatName, value: "BuiltSet" })
+    let out_dat: str = rom.join_path(root, "built.dat")
+    app.update(mut h.model.core, app.Msg.PathChosen { purpose: .SaveDat, path: out_dat.clone() })
+    assert std.sys.Fs.exists(out_dat)?
+
+    // Settings modal: open, switch category, toggle option, save.
+    click_and_pump(mut h, "root/shell/sidebar/util-6/action")
+    assert h.model.core.dialog == .Settings
+    app.update(mut h.model.core, app.Msg.PickCategory { index: 2 })
+    app.update(mut h.model.core, app.Msg.Toggle { field: .MoveUnknown })
+    app.update(mut h.model.core, app.Msg.Run { command: .DialogOk })
+    sync_tables(mut h.model)
+    h.redraw()
+    assert h.model.core.dialog == .None
+    assert h.model.core.library.settings.move_unknown
+
+    // PickerUnavailable opens built-in PathInput modal.
+    app.update(mut h.model.core, app.Msg.PickerUnavailable { purpose: .ImportDat })
+    sync_tables(mut h.model)
+    h.redraw()
+    assert h.model.core.dialog == .PathInput
+    app.update(mut h.model.core, app.Msg.Run { command: .DialogClose })
+    sync_tables(mut h.model)
+    h.redraw()
+
+    // Profiles view: create folder, open Properties and cancel, delete profile via AlertDialog.
+    click_and_pump(mut h, "root/shell/sidebar/nav-0/action")
+    assert h.model.core.view == .Profiles
+    app.update(mut h.model.core, app.Msg.Run { command: .NewFolder })
+    app.update(mut h.model.core, app.Msg.Edit { field: .FolderName, value: "Arcade" })
+    app.update(mut h.model.core, app.Msg.Run { command: .DialogOk })
+    sync_tables(mut h.model)
+    h.redraw()
+    assert h.model.core.library.folders.len() == 1
+
+    app.update(mut h.model.core, app.Msg.PickNode { id: app.ALL_FOLDERS })
+    app.update(mut h.model.core, app.Msg.RowClick { table: .Profiles, row: 0, toggle: false, range: false })
+    sync_tables(mut h.model)
+    h.redraw()
+    app.update(mut h.model.core, app.Msg.Run { command: .ShowProperties })
+    sync_tables(mut h.model)
+    h.redraw()
+    assert h.model.core.dialog == .Properties
+    app.update(mut h.model.core, app.Msg.Run { command: .DialogClose })
+    app.update(mut h.model.core, app.Msg.Run { command: .RemoveSelected })
+    sync_tables(mut h.model)
+    h.redraw()
+    assert h.model.core.dialog == .ConfirmRemove
+    // Advance fade_enter so Blood emits hit targets for the modal's buttons (alpha > 0).
+    assert h.settle(60)
+    click_and_pump(mut h, "root/confirm-remove/place/panel/actions/confirm/action")
+    assert h.model.core.dialog == .None
+    assert h.model.core.library.profiles.len() == 1
+}
+
+test "PoraUI end-to-end workflows via scene harness" {
+    provide { std.sys.Host } {
+        let has_7z: bool = !rom.find_seven_zip("").is_empty()
+        if !has_7z {
+            return
+        }
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue-gui")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        run_poraui_workflow(temp.path())?
+    }
+}
+
+test "status badge mapping covers core icons" {
+    let (p_label, p_tone) = status_badge(.Profiles, .FaceGreen)
+    assert p_label == "Complete" && p_tone == .Success
+    let (s_label, s_tone) = status_badge(.Sets, .FolderYellow)
+    assert s_label == "Partial" && s_tone == .Warning
+    let (r_label, r_tone) = status_badge(.Roms, .DotRed)
+    assert r_label == "Missing" && r_tone == .Danger
+    let (l_label, l_tone) = status_badge(.Log, .DotGreen)
+    assert l_label == "OK" && l_tone == .Success
+}

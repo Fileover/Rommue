@@ -161,3 +161,66 @@ test "numbers are formatted for the grids" {
     assert format_size(1536) == "1.50 KB"
     assert percent_of(199, 200) == 99
 }
+
+priv fn drop_and_columns_flow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, rom.ArchiveError } {
+    let exe: str = rom.find_seven_zip("")
+    let data_dir: str = rom.join_path(root, "data")
+    let zip_src: str = rom.join_path(root, "zip-src")
+    let z7_src: str = rom.join_path(root, "z7-src")
+    let empty_src: str = rom.join_path(root, "empty-src")
+    put_file(rom.join_path(zip_src, "nested/from_zip.dat"), dat_text())?
+    put_file(rom.join_path(z7_src, "from_7z.xml"), dat_text())?
+    put_file(rom.join_path(empty_src, "readme.txt"), "no dat here")?
+    let zip_path: str = rom.join_path(root, "pack.zip")
+    let z7_path: str = rom.join_path(root, "pack.7z")
+    let empty_zip: str = rom.join_path(root, "empty.zip")
+    let direct_dat: str = rom.join_path(root, "direct.dat")
+    let unsupported: str = rom.join_path(root, "notes.txt")
+    put_file(direct_dat, dat_text())?
+    put_file(unsupported, "ignore me")?
+    rom.create_archive(exe, zip_path, zip_src, "zip")?
+    rom.create_archive(exe, z7_path, z7_src, "7z")?
+    rom.create_archive(exe, empty_zip, empty_src, "zip")?
+
+    let state: State = new_state(data_dir)
+    // Drops outside Profiles view are ignored.
+    run(mut state, .ShowScanner)
+    update(mut state, .DropFiles { paths: [direct_dat.clone()] })
+    assert state.library.profiles.is_empty()
+
+    run(mut state, .ShowProfiles)
+    update(mut state, .DropFiles { paths: [zip_path.clone(), z7_path.clone(), direct_dat, empty_zip, unsupported] })
+    assert state.library.profiles.len() == 3
+    assert state.library.profiles[0].dat_path.contains("::")
+    assert state.library.profiles[1].dat_path.contains("::")
+    assert state.dialog == .Message
+    run(mut state, .DialogClose)
+
+    // Ensure no temporary import extraction directories remain inside data_dir.
+    for entry in std.sys.Fs.list(data_dir)? {
+        assert !entry.name.starts_with(".rommue-import-")
+    }
+
+    // Column widths persist across reloads.
+    update(mut state, .SetProfileColumns { widths: [512, 110, 96, 104, 88, 120] })
+    let reloaded: State = new_state(data_dir)
+    assert reloaded.library.profile_columns.len() == 6
+    assert reloaded.library.profile_columns[0] == 512
+    assert reloaded.library.profile_columns[1] == 110
+
+    // Row density persists across reloads and is clamped to the three known values.
+    update(mut state, .SetRowDensity { index: 2 })
+    assert new_state(data_dir).library.row_density == 2
+    update(mut state, .SetRowDensity { index: 9 })
+    assert new_state(data_dir).library.row_density == 2
+}
+
+test "drop imports dat, zip, and 7z archives and persists column widths" {
+    provide { std.sys.Host } {
+        if !rom.find_seven_zip("").is_empty() {
+            let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("rommue-drop")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            drop_and_columns_flow(temp.path())?
+        }
+    }
+}

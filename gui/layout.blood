@@ -1,191 +1,148 @@
-/// Heights of the panels a screen stacks, shared by drawing and by scrolling.
+/// Window-size-aware layout: row density, how many table rows fit, and width breakpoints.
+/// Every view sizes its tables from the real window so they fill the height on any screen ratio,
+/// the way Romulus does, instead of showing a fixed number of rows.
 namespace gui
 
-/// Height a panel needs; 0 for grids that take a share of what is left.
-priv fn natural_height(panel: app.Panel, width: f32) -> f32 {
-    match panel {
-        .FindBar { .. } => 34.0,
-        .Tabs { .. } => 28.0,
-        .Heading { .. } => 24.0,
-        .Grid { weight, height, .. } => if weight == 0 { height.to_f32() } else { 0.0 },
-        .Counters { .. } => 22.0,
-        .Buttons { .. } => 32.0,
-        .Progress { .. } => 74.0,
-        .Bars { bars } => bars.len().to_f32() * 26.0 + 8.0,
-        .Text { lines } => {
-            let per_line: u64 = std.num.max((width / 6.4).to_u64(), 20)
-            let count: u64 = 0
-            for line in lines {
-                count += 1 + line.len() / per_line
-            }
-            count.to_f32() * 19.0 + 8.0
-        },
-        .Form { fields } => {
-            let total: f32 = 0.0
-            for field in fields {
-                total += field_height(field)
-            }
-            total
-        },
+/// Table row density, chosen in the sidebar and saved in `library.json` (0, 1 or 2).
+pub enum Density {
+    Dense,
+    Compact,
+    Comfortable,
+}
+
+pub fn density_from_index(index: u64) -> Density {
+    match index {
+        0 => .Dense,
+        2 => .Comfortable,
+        _ => .Compact,
     }
 }
 
-/// Choices with many options become a short list; the others sit on one line.
-pub fn field_height(field: app.Field) -> f32 {
-    if field.kind == .Choice && field.options.len() > 3 {
-        std.num.min(field.options.len(), 5).to_f32() * 24.0 + 6.0
-    } else {
-        30.0
+pub fn density_index(d: Density) -> u64 {
+    match d {
+        .Dense => 0,
+        .Compact => 1,
+        .Comfortable => 2,
     }
 }
 
-/// The height of each panel when together they fill `total` points.
-pub fn panel_heights(panels: Vec<app.Panel>, width: f32, total: f32) -> Vec<f32> {
-    let fixed: f32 = 0.0
-    let shares: u64 = 0
-    for panel in panels {
-        fixed += natural_height(panel, width)
-        if panel is .Grid { weight, .. } {
-            shares += weight
-        }
-    }
-    let rest: f32 = if total > fixed { total - fixed } else { 0.0 }
-    let out: Vec<f32> = Vec.new()
-    for panel in panels {
-        let h: f32 = natural_height(panel, width)
-        if panel is .Grid { weight, .. } {
-            if weight > 0 && shares > 0 {
-                h = std.num.max(rest * weight.to_f32() / shares.to_f32(), HEADER_H + ROW_H * 2.0)
-            }
-        }
-        out.push(h)
-    }
-    out
-}
-
-/// Rows that fit in a grid `height` points tall.
-pub fn rows_in(height: f32) -> u64 {
-    let body: f32 = height - HEADER_H - 2.0
-    if body < ROW_H { 1 } else { (body / ROW_H).to_u64() }
-}
-
-/// Size of the area that holds the panels of the current view.
-pub fn view_area(screen: app.Screen, vw: f32, vh: f32) -> ui.Size {
-    let w: f32 = vw
-    if !screen.tree.is_empty() {
-        w -= TREE_W
-    }
-    if !screen.rail.is_empty() {
-        w -= RAIL_W
-    }
-    let h: f32 = vh - titlebar_h() - TOOLBAR_H - STATUS_H
-    if !screen.actions.is_empty() {
-        h -= ACTIONS_H
-    }
-    ui.Size { w, h: std.num.max(h, 120.0) }
-}
-
-/// Outer size of a dialog and the room its panels get inside.
-pub struct DialogFrame {
-    pub w: f32,
-    pub h: f32,
-    pub body_w: f32,
-    pub body_h: f32,
-}
-
-pub const CATEGORY_W: f32 = 140.0
-
-pub fn dialog_frame(dialog: app.Dialog, vw: f32, vh: f32) -> DialogFrame {
-    let w: f32 = std.num.min(dialog.width.to_f32(), vw - 40.0)
-    let h: f32 = std.num.min(dialog.height.to_f32(), vh - 40.0)
-    let body_w: f32 = w - 24.0
-    if !dialog.categories.is_empty() {
-        body_w -= CATEGORY_W + 8.0
-    }
-    // Title bar, button row and paddings.
-    let body_h: f32 = h - 32.0 - 44.0 - 16.0
-    if !dialog.heading.is_empty() {
-        body_h -= 26.0
-    }
-    DialogFrame { w, h, body_w, body_h: std.num.max(body_h, 40.0) }
-}
-
-/// What scrolling needs to know about one grid on screen.
-pub struct Slot {
-    pub table: app.TableId,
-    pub rows: u64,
-    pub visible: u64,
-    pub cursor: Option<u64>,
-    pub serial: u64,
-}
-
-priv fn add_slots(mut out: Vec<Slot>, panels: Vec<app.Panel>, width: f32, total: f32) {
-    let heights: Vec<f32> = panel_heights(panels, width, total)
-    for i in 0..panels.len() {
-        if panels[i] is .Grid { table, .. } {
-            out.push(Slot { table: table.id, rows: table.rows, visible: rows_in(heights[i]), cursor: table.cursor, serial: table.cursor_serial })
-        }
+pub fn density_label(d: Density) -> str {
+    match d {
+        .Dense => "Dense",
+        .Compact => "Normal",
+        .Comfortable => "Roomy",
     }
 }
 
-/// The grids of the view and of the open dialog.
-pub fn grid_slots(screen: app.Screen, vw: f32, vh: f32) -> Vec<Slot> {
-    let out: Vec<Slot> = Vec.new()
-    let area: ui.Size = view_area(screen, vw, vh)
-    add_slots(mut out, screen.panels, area.w, area.h)
-    if screen.dialog is .Some(dialog) {
-        let frame: DialogFrame = dialog_frame(dialog, vw, vh)
-        add_slots(mut out, dialog.panels, frame.body_w, frame.body_h)
+/// Row height in points. PoraUI lists refuse rows under 24 pt, so Dense stops there.
+pub fn row_height(d: Density) -> f32 {
+    match d {
+        .Dense => 24.0,
+        .Compact => 30.0,
+        .Comfortable => 38.0,
     }
-    out
 }
 
-/// Fits the columns into `width`. The widest declared column is the elastic one: it takes the
-/// spare room, and when room is short it keeps a readable size while the others give up space
-/// from the widest down.
-pub fn column_widths(columns: Vec<app.Column>, width: f32) -> Vec<f32> {
-    let out: Vec<f32> = Vec.new()
-    let total: f32 = 0.0
-    let elastic: u64 = 0
-    for i in 0..columns.len() {
-        out.push(columns[i].width.to_f32())
-        total += columns[i].width.to_f32()
-        if columns[i].width > columns[elastic].width {
-            elastic = i
-        }
+/// Fixed heights measured from the PoraUI components this shell uses.
+pub const HEADER_H: f32 = 56.0
+pub const STATUS_H: f32 = 26.0
+pub const VIEW_PAD: f32 = 16.0
+pub const VIEW_GAP: f32 = 12.0
+pub const FIELD_H: f32 = 32.0
+/// Table header (40) plus the tray and surface insets around the rows (4 + 4 + 4).
+pub const TABLE_CHROME_H: f32 = 52.0
+pub const COUNTERS_CARD_H: f32 = 40.0
+pub const COUNTERS_ROW_H: f32 = 24.0
+pub const HEADING_H: f32 = 28.0
+pub const TABS_H: f32 = 36.0
+
+/// On macOS the window's title bar is transparent and drawn over the content (pkg/ui uses a
+/// full-size content view), so the shell keeps this strip free for the window buttons and for
+/// dragging the window. Other systems draw their own title bar outside the content.
+pub fn titlebar_h() -> f32 {
+    if std.os.macos() { 28.0 } else { 0.0 }
+}
+
+/// Window height below the macOS title strip.
+pub fn content_height(window_h: f32) -> f32 {
+    std.f32.max(0.0, window_h - titlebar_h())
+}
+
+/// Below this window width the sidebar collapses to an icon rail.
+pub const RAIL_BELOW_W: f32 = 1200.0
+pub const SIDEBAR_WIDE_W: f32 = 224.0
+pub const SIDEBAR_RAIL_W: f32 = 68.0
+
+pub fn sidebar_is_rail(window_w: f32) -> bool {
+    window_w < RAIL_BELOW_W
+}
+
+pub fn sidebar_width(window_w: f32) -> f32 {
+    if sidebar_is_rail(window_w) { SIDEBAR_RAIL_W } else { SIDEBAR_WIDE_W }
+}
+
+/// Width of the workspace right of the sidebar, inside the view padding.
+pub fn content_width(window_w: f32) -> f32 {
+    std.f32.max(320.0, window_w - sidebar_width(window_w) - VIEW_PAD * 2.0)
+}
+
+/// Height left for the views between the header and the status bar.
+pub fn workspace_height(window_h: f32) -> f32 {
+    std.f32.max(0.0, window_h - HEADER_H - STATUS_H)
+}
+
+/// How many rows of `row_h` fit in `space`, never fewer than `min_rows`.
+pub fn rows_fitting(space: f32, row_h: f32, min_rows: u64) -> u64 {
+    if !space.is_finite() || !row_h.is_finite() || row_h <= 0.0 || space <= 0.0 {
+        return min_rows
     }
-    if out.is_empty() {
-        return out
+    std.num.max(min_rows, std.f32.floor(space / row_h).to_u64())
+}
+
+/// Splits `total` rows between an upper and a lower table: the lower one gets `lower_share`
+/// (0..1) but at least `lower_min`, and the upper one keeps at least `upper_min`.
+pub fn split_rows(total: u64, lower_share: f32, upper_min: u64, lower_min: u64) -> (u64, u64) {
+    let want_lower: u64 = std.f32.round(total.to_f32() * lower_share).to_u64()
+    let lower: u64 = std.num.max(lower_min, want_lower)
+    let upper: u64 = if total > lower { std.num.max(upper_min, total - lower) } else { upper_min }
+    (upper, lower)
+}
+
+/// Rough width of a labelled header button: padding, icon, gap and the label at small size.
+pub fn button_width_estimate(label: str) -> f32 {
+    24.0 + 16.0 + 6.0 + label.len().to_f32() * 7.2
+}
+
+/// True when the labelled header buttons do not fit next to the view title.
+pub fn header_needs_icons(window_w: f32, labels: Vec<str>) -> bool {
+    let title_w: f32 = 150.0
+    let avail: f32 = window_w - sidebar_width(window_w) - 32.0 - title_w
+    let need: f32 = 0.0
+    for i in 0..labels.len() {
+        need += button_width_estimate(labels[i]) + 10.0
     }
-    if total <= width {
-        out[elastic] += width - total
-        return out
-    }
-    let keep: f32 = std.num.min(out[elastic], std.num.max(width * 0.25, 200.0))
-    let room: f32 = width - keep
-    let low: f32 = 24.0
-    let high: f32 = 2000.0
-    for _ in 0..24 {
-        let cap: f32 = (low + high) / 2.0
-        let used: f32 = 0.0
-        for i in 0..out.len() {
-            if i != elastic {
-                used += std.num.min(out[i], cap)
-            }
-        }
-        if used > room {
-            high = cap
-        } else {
-            low = cap
-        }
-    }
-    let used: f32 = 0.0
-    for i in 0..out.len() {
-        if i != elastic {
-            out[i] = std.num.min(out[i], low)
-            used += out[i]
-        }
-    }
-    out[elastic] = std.num.max(width - used, keep)
-    out
+    need > avail
+}
+
+test "rows fill the space and respect the minimum" {
+    assert rows_fitting(600.0, 30.0, 3) == 20
+    assert rows_fitting(50.0, 30.0, 3) == 3
+    assert rows_fitting(-10.0, 30.0, 4) == 4
+    let (up, down) = split_rows(30, 0.3, 5, 4)
+    assert up == 21 && down == 9
+    let (up2, down2) = split_rows(6, 0.3, 5, 4)
+    assert up2 == 5 && down2 == 4
+}
+
+test "density round trips through its saved index" {
+    assert density_index(density_from_index(0)) == 0
+    assert density_index(density_from_index(2)) == 2
+    assert density_index(density_from_index(7)) == 1
+    assert row_height(.Dense) >= 24.0
+}
+
+test "sidebar collapses on narrow windows" {
+    assert sidebar_is_rail(1024.0)
+    assert !sidebar_is_rail(1440.0)
+    assert sidebar_width(1024.0) == SIDEBAR_RAIL_W
 }

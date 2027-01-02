@@ -24,6 +24,23 @@ int32_t rommue_pick_path(
     return -1;
 }
 
-void rommue_apply_window_icon(uint64_t host_handle) {
+int32_t rommue_drop_attach(uint64_t host_handle) {
     (void)host_handle;
+    return 0;
+}
+
+void rommue_drop_enable(uint32_t enabled) {
+    (void)enabled;
+}
+
+int32_t rommue_drop_poll(uint8_t *out_buf, uint64_t out_cap, uint64_t *out_len) {
+    (void)out_buf;
+    (void)out_cap;
+    if (out_len != (uint64_t *)0) {
+        *out_len = 0u;
+    }
+    return 0;
+}
+
+void rommue_drop_detach(void) {
 }

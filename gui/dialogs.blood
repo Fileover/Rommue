@@ -1,0 +1,187 @@
+/// PoraUI modal dialogs, confirmation prompt, and context menu overlays.
+namespace gui
+
+priv fn draw_dialog_field(mut v: ui.View<Event>, f: app.Field, t: poraui.theme.Theme) {
+    let fid: app.FieldId = f.id
+    let fk: str = field_key(fid)
+    match f.kind {
+        .Text => {
+            poraui.field(mut v, "f-$fk", f.label, false, t) { mut v =>
+                poraui.input(mut v, fk, f.label, f.value, t, poraui.Input { size: .Sm, secondary: true }) { move value => Event.App(app.Msg.Edit { field: fid, value: move value }) }
+            }
+        },
+        .Path => {
+            poraui.field(mut v, "f-$fk", f.label, false, t) { mut v =>
+                v.row("p-row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    poraui.input(mut v, fk, f.label, f.value, t, poraui.Input { size: .Sm, secondary: true }) { move value => Event.App(app.Msg.Edit { field: fid, value: move value }) }
+                    if f.browse is .Some(cmd) {
+                        poraui.button(mut v, "browse", "Browse...", t, poraui.Button {
+                            variant: .Outline,
+                            size: .Sm,
+                            radius: .Md,
+                            icon: .Some(.FolderOpen),
+                        }, run_cmd(cmd))
+                    }
+                }
+            }
+        },
+        .Check => {
+            poraui.switch(mut v, fk, f.label, f.checked, t, poraui.Choice { size: .Sm }, Event.App(app.Msg.Toggle { field: fid }))
+        },
+        .Choice => {
+            let items: Vec<poraui.Item> = []
+            let selected: u64 = 0
+            for i in 0..f.options.len() {
+                items.push(poraui.Item { key: "opt-$i", label: f.options[i].clone() })
+                if f.options[i] == f.value {
+                    selected = i
+                }
+            }
+            poraui.field(mut v, "f-$fk", f.label, false, t) { mut v =>
+                poraui.radio_group(mut v, fk, items.view_of(), selected, t, poraui.Choice { size: .Sm }) { nav => Event.NavRadio { field: fid, nav } }
+            }
+        },
+        .Info => {
+            poraui.field(mut v, "f-$fk", f.label, false, t) { mut v =>
+                poraui.code(mut v, fk, if f.value.is_empty() { "-" } else { f.value }, t)
+            }
+        },
+    }
+}
+
+priv fn draw_dialog_panels(mut v: ui.View<Event>, g: Gui, panels: Vec<app.Panel>, t: poraui.theme.Theme) {
+    for i in 0..panels.len() {
+        let panel: app.Panel = panels[i]
+        match panel {
+            .Form { fields } => {
+                v.col_ix(i, ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                    for f in fields {
+                        draw_dialog_field(mut v, f, t)
+                    }
+                }
+            },
+            .Grid { table, .. } => {
+                let rows: u64 = if table.id == .Log { 9u64 } else { 4u64 }
+                draw_table_box(mut v, g, table, rows, 32.0)
+            },
+            .Buttons { buttons } => {
+                v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    for j in 0..buttons.len() {
+                        draw_action_btn(mut v, "db-$j", buttons[j], t, .Sm)
+                    }
+                }
+            },
+            .Progress { label, detail, percent, overall } => {
+                v.col_ix(i, ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    poraui.text(mut v, "pl", label, t, poraui.Text { size: t.font_sm, face: ui.FACE_MEDIUM })
+                    if !detail.is_empty() {
+                        poraui.text(mut v, "pd", detail, t, poraui.Text { muted: true, size: t.font_xs, width: .Fill })
+                    }
+                    poraui.progress_bar(mut v, "p-cur", "Current", .Some(percent.to_f32() / 100.0), t, poraui.Progress { width: 320.0, height: 6.0 })
+                    poraui.progress_bar(mut v, "p-all", "Overall", .Some(overall.to_f32() / 100.0), t, poraui.Progress { width: 320.0, height: 8.0, color: .Success })
+                }
+            },
+            .Counters { items, notes } => {
+                draw_counters(mut v, "dc-$i", items, notes, t)
+            },
+            .Text { lines } => {
+                v.col_ix(i, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    for j in 0..lines.len() {
+                        poraui.text(mut v, "tl-$j", lines[j], t, poraui.Text { size: t.font_sm, width: .Fill })
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+priv fn draw_menu_overlay(mut v: ui.View<Event>, items: Vec<app.Button>, t: poraui.theme.Theme) {
+    poraui.modal(mut v, "context-menu", "Actions", t, poraui.Panel {
+        width: 320.0,
+        padding: 16.0,
+        gap: 6.0,
+    }, Event.Dismiss) { mut v =>
+        for i in 0..items.len() {
+            let b: app.Button = items[i]
+            poraui.button(mut v, "mi-$i", b.label, t, poraui.Button {
+                variant: if b.command == .RemoveSelected { .DangerSoft } else { .Ghost },
+                color: if b.command == .RemoveSelected { .Danger } else { .Default },
+                size: .Sm,
+                radius: .Md,
+                full_width: true,
+                disabled: !b.enabled,
+                icon: icon_name(b.icon),
+            }, run_cmd(b.command))
+        }
+    }
+}
+
+/// Draws context menu and active dialog overlays last in the root stack.
+pub fn draw_overlays(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
+    let t: poraui.theme.Theme = g.theme
+    if !screen.menu.is_empty() {
+        draw_menu_overlay(mut v, screen.menu, t)
+        return
+    }
+    let .Some(dialog) = screen.dialog else { return }
+    if g.core.dialog == .ConfirmRemove {
+        let detail: str = "Your ROM files are not touched."
+        for p in dialog.panels {
+            if p is .Text { lines } && !lines.is_empty() {
+                detail = lines[0].clone()
+            }
+        }
+        poraui.alert_dialog(mut v, "confirm-remove", t, poraui.AlertDialog {
+            title: "Delete selected item?",
+            detail,
+            confirm: "Delete",
+            cancel: "Cancel",
+            destructive: true,
+        }, run_cmd(.DialogClose), run_cmd(.DialogOk))
+        return
+    }
+    let running: bool = g.core.scan.is_some() || g.core.fix.is_some()
+    let max_w: f32 = std.f32.clamp(dialog.width.to_f32() + 40.0, 440.0, 960.0)
+    let has_cats: bool = !dialog.categories.is_empty()
+    let panel_spec: poraui.Panel = poraui.Panel {
+        width: max_w,
+        height: 580.0,
+        fixed_height: g.core.dialog == .Scan && g.core.scan_dialog.show_log,
+        padding: 20.0,
+        gap: 14.0,
+        dismiss_outside: !running,
+        close_button: !running,
+    }
+    poraui.modal(mut v, "app-dialog", dialog.title, t, panel_spec, Event.Dismiss) { mut v =>
+        if !dialog.heading.is_empty() {
+            poraui.alert(mut v, "dlg-heading", t, poraui.Alert { title: dialog.heading.clone(), color: .Default }, .None)
+        }
+        if has_cats {
+            v.row("cat-layout", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+                let cat_items: Vec<poraui.Item> = []
+                for i in 0..dialog.categories.len() {
+                    cat_items.push(poraui.Item { key: "cat-$i", label: dialog.categories[i].clone() })
+                }
+                poraui.tabs(mut v, "settings-cats", cat_items.view_of(), dialog.category, t, poraui.Tabs {
+                    orientation: .Vertical,
+                    secondary: true,
+                    size: .Sm,
+                }) { nav => Event.NavCategory { nav } }
+                v.col("cat-body", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+                    draw_dialog_panels(mut v, g, dialog.panels, t)
+                }
+            }
+        } else {
+            v.col("dlg-body", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+                draw_dialog_panels(mut v, g, dialog.panels, t)
+            }
+        }
+        poraui.card_footer(mut v) { mut v =>
+            v.spacer("gap", .Fill, .Hug)
+            for i in 0..dialog.buttons.len() {
+                draw_action_btn(mut v, "btn-$i", dialog.buttons[i], t, .Sm)
+            }
+        }
+    }
+}

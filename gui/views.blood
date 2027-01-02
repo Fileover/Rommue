@@ -1,0 +1,623 @@
+/// Main PoraUI desktop shell: sidebar, header, Profiles, Scanner, Builder, Statistics, status bar.
+namespace gui
+
+priv fn run_cmd(cmd: app.Command) -> Event {
+    Event.App(app.Msg.Run { command: cmd })
+}
+
+priv fn action_variant(cmd: app.Command) -> poraui.core.Variant {
+    match cmd {
+        .ImportDat | .StartScan | .FixFound | .DialogOk | .SaveDat | .HashFolder => .Primary,
+        .RemoveSelected | .Stop | .ClearBuilder => .DangerSoft,
+        .LoadProfiles | .OpenScanner | .DialogApply => .Secondary,
+        .DialogClose => .Tertiary,
+        _ => .Outline,
+    }
+}
+
+priv fn action_color(cmd: app.Command) -> poraui.core.Color {
+    match cmd {
+        .RemoveSelected | .Stop | .ClearBuilder => .Danger,
+        .FixFound => .Success,
+        _ => .Accent,
+    }
+}
+
+priv fn draw_action_btn(mut v: ui.View<Event>, key: str, b: app.Button, t: poraui.theme.Theme, size: poraui.core.Size) {
+    draw_action_btn_fit(mut v, key, b, t, size, false)
+}
+
+priv fn draw_action_btn_fit(mut v: ui.View<Event>, key: str, b: app.Button, t: poraui.theme.Theme, size: poraui.core.Size, icon_only: bool) {
+    let spec: poraui.Button = poraui.Button {
+        variant: action_variant(b.command),
+        color: action_color(b.command),
+        size,
+        radius: .Md,
+        disabled: !b.enabled,
+        icon: icon_name(b.icon),
+        icon_only: icon_only && icon_name(b.icon).is_some(),
+    }
+    poraui.button(mut v, key, b.label, t, spec, run_cmd(b.command))
+}
+
+priv fn draw_counters(mut v: ui.View<Event>, key: str, items: Vec<app.Counter>, notes: Vec<str>, t: poraui.theme.Theme) {
+    v.row(key, ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+        for i in 0..items.len() {
+            let item: app.Counter = items[i]
+            poraui.chip(mut v, "c-$i", item.text, t, poraui.Chip {
+                color: icon_color(item.icon),
+                variant: .Soft,
+                size: .Sm,
+                icon: icon_name(item.icon),
+            })
+        }
+        v.spacer("gap", .Fill, .Hug)
+        for i in 0..notes.len() {
+            poraui.text(mut v, "n-$i", notes[i], t, poraui.Text { muted: true, size: t.font_xs })
+        }
+    }
+}
+
+priv fn draw_sidebar(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
+    let t: poraui.theme.Theme = g.theme
+    let narrow: bool = sidebar_is_rail(v.width())
+    let width: f32 = sidebar_width(v.width())
+    poraui.surface(mut v, "sidebar", t, .Default, ui.Box {
+        w: .Fixed(width),
+        h: .Fill,
+        gap: 6.0,
+        pad: ui.Insets.all(if narrow { 10.0 } else { 14.0 }),
+    }) { mut v =>
+        v.row("brand", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            poraui.avatar(mut v, "logo", "Rommue", t, poraui.Avatar { color: .Accent, size: 34.0 })
+            if !narrow {
+                v.col("meta", ui.Box { gap: 2.0 }) { mut v =>
+                    poraui.card_title(mut v, app.APP_NAME, t)
+                    poraui.text(mut v, "ver", "v${app.APP_VERSION}", t, poraui.Text { muted: true, size: t.font_xs })
+                }
+            }
+        }
+        v.spacer("brand-gap", .Hug, .Fixed(8.0))
+        // Primary view navigation from screen.toolbar (excluding Settings/Help at bottom).
+        for i in 0..screen.toolbar.len() {
+            let b: app.Button = screen.toolbar[i]
+            if b.command == .ShowSettings || b.command == .ShowHelp {
+                continue
+            }
+            let nav_spec: poraui.Button = poraui.Button {
+                variant: if b.active { .Secondary } else { .Ghost },
+                color: if b.active { .Accent } else { .Default },
+                size: .Md,
+                radius: .Lg,
+                full_width: !narrow,
+                icon_only: narrow,
+                disabled: !b.enabled,
+                icon: icon_name(b.icon),
+            }
+            poraui.button(mut v, "nav-$i", b.label, t, nav_spec, run_cmd(b.command))
+        }
+        if !screen.tree.is_empty() && !narrow {
+            poraui.separator(mut v, "tree-sep", .Horizontal, t)
+            poraui.text(mut v, "folders-label", "FOLDERS", t, poraui.Text { muted: true, size: t.font_xs, face: ui.FACE_SEMIBOLD })
+            v.scroll("tree", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                for i in 0..screen.tree.len() {
+                    let node: app.TreeNode = screen.tree[i]
+                    let indent: f32 = node.depth.to_f32() * 14.0
+                    v.row_ix(i, ui.Box { w: .Fill, pad: ui.Insets { left: indent } }) { mut v =>
+                        let node_icon: poraui.theme.IconName = if node.selected { .FolderOpen } else { .Folder }
+                        let node_spec: poraui.Button = poraui.Button {
+                            variant: if node.selected { .Secondary } else { .Ghost },
+                            size: .Sm,
+                            radius: .Md,
+                            full_width: true,
+                            icon: .Some(node_icon),
+                        }
+                        poraui.button(mut v, "node", node.label, t, node_spec, Event.App(app.Msg.PickNode { id: node.id }))
+                    }
+                }
+            }
+        } else {
+            v.spacer("nav-spacer", .Fill, .Fill)
+        }
+        poraui.separator(mut v, "util-sep", .Horizontal, t)
+        for i in 0..screen.toolbar.len() {
+            let b: app.Button = screen.toolbar[i]
+            if b.command != .ShowSettings && b.command != .ShowHelp {
+                continue
+            }
+            let util_spec: poraui.Button = poraui.Button {
+                variant: .Ghost,
+                size: .Sm,
+                radius: .Md,
+                full_width: !narrow,
+                icon_only: narrow,
+                disabled: !b.enabled,
+                icon: icon_name(b.icon),
+            }
+            poraui.button(mut v, "util-$i", b.label, t, util_spec, run_cmd(b.command))
+        }
+        if narrow {
+            let next: u64 = (density_index(g.density) + 1) % 3
+            poraui.button(mut v, "density", "Row density: ${density_label(g.density)}", t, poraui.Button {
+                variant: .Ghost,
+                size: .Sm,
+                radius: .Md,
+                icon_only: true,
+                icon: .Some(.List),
+            }, Event.SetDensity { index: next })
+        } else {
+            poraui.text(mut v, "density-label", "ROW DENSITY", t, poraui.Text { muted: true, size: t.font_xs, face: ui.FACE_SEMIBOLD })
+            let density_items: Vec<poraui.Item> = [
+                poraui.Item { key: "dense", label: density_label(.Dense) },
+                poraui.Item { key: "compact", label: density_label(.Compact) },
+                poraui.Item { key: "comfortable", label: density_label(.Comfortable) },
+            ]
+            poraui.tabs(mut v, "density", density_items.view_of(), density_index(g.density), t, poraui.Tabs { size: .Sm, secondary: true }) { nav => Event.SetDensity { index: nav.index } }
+        }
+        let mode_label: str = if t.is_dark() { "Light mode" } else { "Dark mode" }
+        let mode_icon: poraui.theme.IconName = if t.is_dark() { .Sun } else { .Moon }
+        poraui.button(mut v, "theme-toggle", mode_label, t, poraui.Button {
+            variant: .Outline,
+            size: .Sm,
+            radius: .Md,
+            full_width: !narrow,
+            icon_only: narrow,
+            icon: .Some(mode_icon),
+        }, Event.ToggleTheme)
+    }
+}
+
+priv fn view_title(view: app.View) -> str {
+    match view {
+        .Profiles => "Profiles",
+        .Scanner => "Scanner",
+        .Builder => "Builder",
+        .Statistics => "Statistics",
+    }
+}
+
+priv fn draw_header(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
+    let t: poraui.theme.Theme = g.theme
+    poraui.surface(mut v, "header", t, .Default, ui.Box {
+        w: .Fill,
+        pad: ui.Insets.xy(16.0, 12.0),
+        gap: 10.0,
+    }) { mut v =>
+        let labels: Vec<str> = []
+        for b in screen.actions {
+            labels.push(b.label.clone())
+        }
+        let icons_only: bool = header_needs_icons(v.width(), labels)
+        v.row("bar", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            poraui.heading(mut v, "view-title", view_title(g.core.view), t, .H4)
+            v.spacer("gap", .Fill, .Hug)
+            for i in 0..screen.actions.len() {
+                draw_action_btn_fit(mut v, "act-$i", screen.actions[i], t, .Sm, icons_only)
+            }
+            if g.core.view == .Profiles && !g.core.rows.is_empty() && !g.core.selected.is_empty() {
+                poraui.button(mut v, "row-menu", "Actions", t, poraui.Button {
+                    variant: .Outline,
+                    size: .Sm,
+                    radius: .Md,
+                    icon: .Some(.EllipsisVertical),
+                    icon_only: true,
+                }, Event.OpenRowMenu { table: .Profiles })
+            }
+        }
+    }
+}
+
+priv fn draw_table_box(mut v: ui.View<Event>, g: Gui, table: app.Table, rows: u64, row_h: f32) {
+    let idx: u64 = table_index(table.id)
+    let id: app.TableId = table.id
+    poraui.table(
+        mut v,
+        table_key(id),
+        g.tables[idx],
+        g.columns[idx].view_of(),
+        g.theme,
+        poraui.ListBox {
+            row_height: row_h,
+            rows,
+            checkmarks: false,
+            highlight_active: true,
+            revision: .Some(g.table_rev),
+        },
+    ) { ev => Event.List { table: id, event: ev } }
+}
+
+priv fn draw_profiles_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
+    let t: poraui.theme.Theme = g.theme
+    v.col("profiles-view", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        // Find bar
+        for panel in screen.panels {
+            if panel is .FindBar { fields, buttons } {
+                v.row("find-bar", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    if !fields.is_empty() {
+                        let f: app.Field = fields[0]
+                        v.row("find-wrap", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                            poraui.search_field(mut v, "find-input", "Search profiles by description...", f.value, t, poraui.Input { size: .Sm }) { move value => Event.App(app.Msg.Edit { field: .Find, value: move value }) }
+                            v.on_key(.Enter, ui.Mods {}, run_cmd(.FindNext))
+                        }
+                    }
+                    for i in 0..buttons.len() {
+                        draw_action_btn(mut v, "fb-$i", buttons[i], t, .Sm)
+                    }
+                }
+            }
+        }
+        // Main table or empty state; both take the height left above the counters.
+        let row_count: u64 = g.core.rows.len()
+        if row_count == 0 {
+            v.col("empty-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+            poraui.empty_state(mut v, "empty-profiles", t, poraui.EmptyState {
+                title: "No DAT profiles yet",
+                description: "Import or drag and drop .dat, .xml, .zip, .rar, or .7z files here to begin managing your ROM collection.",
+                icon: .Some(.Layers),
+                surface: .Default,
+                padding: 32.0,
+            }) { mut v =>
+                poraui.button(mut v, "empty-import", "Import DAT", t, poraui.Button {
+                    variant: .Primary,
+                    radius: .Md,
+                    icon: .Some(.Import),
+                }, run_cmd(.ImportDat))
+            }
+            }
+        } else {
+            let avail_w: f32 = std.f32.max(540.0, content_width(v.width()) - 16.0)
+            let row_h: f32 = row_height(g.density)
+            let chrome: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + FIELD_H + VIEW_GAP * 2.0 + TABLE_CHROME_H + COUNTERS_CARD_H
+            let visible_rows: u64 = rows_fitting(content_height(v.height()) - chrome, row_h, 3)
+            for panel in screen.panels {
+                if panel is .Grid { table, .. } {
+                    draw_profiles_table(mut v, g, table, visible_rows, row_h, avail_w)
+                }
+            }
+        }
+        for panel in screen.panels {
+            if panel is .Counters { items, notes } {
+                let foot_notes: Vec<str> = notes.clone()
+                foot_notes.push("Drop .dat / .zip / .rar / .7z to import")
+                poraui.card(mut v, "counters-card", t, poraui.Card { padding: 10.0, gap: 6.0 }) { mut v =>
+                    draw_counters(mut v, "counters", items, foot_notes, t)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_scanner_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
+    let t: poraui.theme.Theme = g.theme
+    if g.core.tabs.is_empty() {
+        v.col("scanner-empty", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(24.0), justify: .Center }) { mut v =>
+            poraui.empty_state(mut v, "empty-scanner", t, poraui.EmptyState {
+                title: "No profile loaded",
+                description: "Select a profile in Profiles and choose \"Load selected profiles\" to inspect sets and ROMs.",
+                icon: .Some(.Search),
+                surface: .Default,
+                padding: 32.0,
+            }) { mut v =>
+                poraui.button(mut v, "go-profiles", "Go to Profiles", t, poraui.Button {
+                    variant: .Primary,
+                    radius: .Md,
+                    icon: .Some(.Layers),
+                }, run_cmd(.ShowProfiles))
+            }
+        }
+        return
+    }
+    // Sets above, ROMs below, splitting the window height the way Romulus does (about 70/30).
+    let row_h: f32 = row_height(g.density)
+    let scan_chrome: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + TABS_H + FIELD_H + HEADING_H * 2.0 + TABLE_CHROME_H * 2.0 + COUNTERS_ROW_H * 2.0 + VIEW_GAP * 7.0
+    let (set_rows, rom_rows) = split_rows(rows_fitting(content_height(v.height()) - scan_chrome, row_h, 9), 0.3, 5, 4)
+    v.col("scanner-view", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        // Tab bar + filter toggles (from screen.rail)
+        v.row("tabs-bar", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            for panel in screen.panels {
+                if panel is .Tabs { titles, current } {
+                    let tab_items: Vec<poraui.Item> = []
+                    for i in 0..titles.len() {
+                        tab_items.push(poraui.Item { key: "tab-$i", label: titles[i].clone() })
+                    }
+                    poraui.tabs(mut v, "profile-tabs", tab_items.view_of(), current, t, poraui.Tabs { size: .Sm, secondary: true }) { nav => Event.NavTab { nav } }
+                }
+            }
+            v.spacer("gap", .Fill, .Hug)
+            for i in 0..screen.rail.len() {
+                let b: app.Button = screen.rail[i]
+                if b.command == .CloseTab {
+                    poraui.close_button(mut v, "close-tab", "Close tab", t, run_cmd(.CloseTab))
+                } else {
+                    let short_label: str = match b.command {
+                        .ToggleComplete => "Complete",
+                        .TogglePartial => "Partial",
+                        .ToggleEmpty => "Missing",
+                        .ToggleHaveRoms => "Have ROMs",
+                        .ToggleMissingRoms => "Missing ROMs",
+                        _ => b.label,
+                    }
+                    poraui.toggle_button(mut v, "flt-$i", short_label, b.active, t, poraui.Button {
+                        variant: .Tertiary,
+                        color: icon_color(b.icon),
+                        size: .Sm,
+                        radius: .Md,
+                        icon: icon_name(b.icon),
+                    }, run_cmd(b.command))
+                }
+            }
+        }
+        // Find bar with scope toggles
+        for panel in screen.panels {
+            if panel is .FindBar { fields, buttons } {
+                v.row("scan-find", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    if fields.len() >= 1 && fields[0].kind == .Choice {
+                        let scope_field: app.Field = fields[0]
+                        for i in 0..scope_field.options.len() {
+                            let active: bool = i == g.core.find_scope
+                            poraui.toggle_button(mut v, "scope-$i", scope_field.options[i], active, t, poraui.Button {
+                                variant: .Tertiary,
+                                color: .Accent,
+                                size: .Sm,
+                                radius: .Md,
+                            }, Event.App(app.Msg.Choose { field: .FindScope, index: i }))
+                        }
+                    }
+                    if fields.len() >= 2 {
+                        v.row("scan-search", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                            poraui.search_field(mut v, "set-search", "Search sets or ROMs...", fields[1].value, t, poraui.Input { size: .Sm }) { move value => Event.App(app.Msg.Edit { field: .Find, value: move value }) }
+                            v.on_key(.Enter, ui.Mods {}, run_cmd(.FindNext))
+                        }
+                    }
+                    for i in 0..buttons.len() {
+                        draw_action_btn(mut v, "sfb-$i", buttons[i], t, .Sm)
+                    }
+                }
+            }
+        }
+        // Render Headings, Grids, and Counters in order from app.Screen
+        let grid_seen: u64 = 0
+        let ctr_seen: u64 = 0
+        let head_seen: u64 = 0
+        for panel in screen.panels {
+            match panel {
+                .Heading { text } => {
+                    head_seen += 1
+                    v.row("head-$head_seen", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                        if head_seen == 2 {
+                            poraui.code(mut v, "rom-dir", if text.is_empty() { "-" } else { text }, t)
+                            v.spacer("gap", .Fill, .Hug)
+                            poraui.button(mut v, "copy-rom", "Copy filename", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Md, icon: .Some(.Copy) }, run_cmd(.CopyName))
+                            poraui.button(mut v, "copy-crc", "Copy CRC32", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Md, icon: .Some(.Hash) }, run_cmd(.CopyCrc))
+                        } else {
+                            poraui.heading(mut v, "set-head", if text.is_empty() { "Sets" } else { text }, t, .H5)
+                            v.spacer("gap", .Fill, .Hug)
+                            poraui.button(mut v, "send-builder", "Send to builder", t, poraui.Button { variant: .Ghost, size: .Sm, radius: .Md, icon: .Some(.Send) }, run_cmd(.SendToBuilder))
+                        }
+                    }
+                },
+                .Grid { table, .. } => {
+                    grid_seen += 1
+                    let vis: u64 = if grid_seen == 1 { set_rows } else { rom_rows }
+                    // Fixed slot so a short list does not pull the panels below it upwards.
+                    v.col("grid-slot-$grid_seen", ui.Box { w: .Fill, h: .Fixed(vis.to_f32() * row_h + TABLE_CHROME_H) }) { mut v =>
+                        draw_table_box(mut v, g, table, vis, row_h)
+                    }
+                },
+                .Counters { items, notes } => {
+                    ctr_seen += 1
+                    draw_counters(mut v, "ctr-$ctr_seen", items, notes, t)
+                },
+                _ => {},
+            }
+        }
+    }
+}
+
+/// Estimated height of the Builder metadata card: title, text fields in one or two columns, checks.
+priv fn builder_form_height(screen: app.Screen, window_w: f32) -> f32 {
+    let text_fields: u64 = 0
+    for panel in screen.panels {
+        if panel is .Form { fields } {
+            for f in fields {
+                if f.kind == .Text {
+                    text_fields += 1
+                }
+            }
+        }
+    }
+    let cols: u64 = if content_width(window_w) >= 532.0 { 2 } else { 1 }
+    let field_rows: u64 = (text_fields + cols - 1) / cols
+    16.0 * 2.0 + 24.0 + field_rows.to_f32() * 66.0 + 28.0 + 10.0 * 2.0
+}
+
+priv fn draw_builder_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
+    let t: poraui.theme.Theme = g.theme
+    // Sets list above the files list (about 60/40), under the metadata card.
+    let row_h: f32 = row_height(g.density)
+    let grids: u64 = 0
+    let has_progress: bool = false
+    for panel in screen.panels {
+        if panel is .Grid { .. } {
+            grids += 1
+        } else if panel is .Progress { .. } {
+            has_progress = true
+        }
+    }
+    let progress_h: f32 = if has_progress { 76.0 + VIEW_GAP } else { 0.0 }
+    let used: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + builder_form_height(screen, v.width()) + progress_h + (TABLE_CHROME_H + VIEW_GAP) * grids.to_f32() + COUNTERS_ROW_H + VIEW_GAP
+    let total_rows: u64 = rows_fitting(content_height(v.height()) - used, row_h, 6)
+    let (set_rows, file_rows) = if grids >= 2 { split_rows(total_rows, 0.4, 3, 3) } else { (total_rows, 0u64) }
+    let grid_seen: u64 = 0
+    v.scroll("builder-view", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        for panel in screen.panels {
+            match panel {
+                .Form { fields } => {
+                    poraui.card(mut v, "builder-form", t, poraui.Card { padding: 16.0, gap: 10.0 }) { mut v =>
+                        poraui.card_title(mut v, "DAT Metadata", t)
+                        poraui.columns(mut v, "meta-grid", poraui.Columns { min_width: 260.0, gap: 12.0, most: 2 }) { mut v =>
+                            for i in 0..fields.len() {
+                                let f: app.Field = fields[i]
+                                if f.kind == .Text {
+                                    let fid: app.FieldId = f.id
+                                    poraui.field(mut v, "bf-$i", f.label, false, t) { mut v =>
+                                        poraui.input(mut v, field_key(fid), f.label, f.value, t, poraui.Input { size: .Sm }) { move value => Event.App(app.Msg.Edit { field: fid, value: move value }) }
+                                    }
+                                }
+                            }
+                        }
+                        v.row("build-checks", ui.Box { w: .Fill, align: .Center, gap: 16.0 }) { mut v =>
+                            for i in 0..fields.len() {
+                                let f: app.Field = fields[i]
+                                if f.kind == .Check {
+                                    let fid: app.FieldId = f.id
+                                    poraui.checkbox(mut v, field_key(fid), f.label, f.checked, t, poraui.Choice { size: .Sm }, Event.App(app.Msg.Toggle { field: fid }))
+                                }
+                            }
+                        }
+                    }
+                },
+                .Progress { label, detail, overall, .. } => {
+                    poraui.card(mut v, "hash-progress", t, poraui.Card { padding: 14.0, gap: 8.0 }) { mut v =>
+                        v.row("hp-row", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                            poraui.progress_bar(mut v, "hp-bar", label, .Some(overall.to_f32() / 100.0), t, poraui.Progress { width: 320.0 })
+                            poraui.button(mut v, "hp-stop", "Stop", t, poraui.Button { variant: .DangerSoft, color: .Danger, size: .Sm, radius: .Md }, run_cmd(.Stop))
+                        }
+                        poraui.text(mut v, "hp-detail", detail, t, poraui.Text { muted: true, size: t.font_xs })
+                    }
+                },
+                .Grid { table, .. } => {
+                    grid_seen += 1
+                    let vis: u64 = if grid_seen == 1 { set_rows } else { file_rows }
+                    v.col("grid-slot-$grid_seen", ui.Box { w: .Fill, h: .Fixed(vis.to_f32() * row_h + TABLE_CHROME_H) }) { mut v =>
+                        draw_table_box(mut v, g, table, vis, row_h)
+                    }
+                },
+                .Counters { items, notes } => {
+                    draw_counters(mut v, "b-counters", items, notes, t)
+                },
+                _ => {},
+            }
+        }
+    }
+}
+
+priv fn draw_statistics_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
+    let t: poraui.theme.Theme = g.theme
+    let profiles: u64 = g.core.library.profiles.len()
+    let total_sets: u64 = 0
+    let have_sets: u64 = 0
+    let total_roms: u64 = 0
+    let have_roms: u64 = 0
+    for p in g.core.library.profiles {
+        total_sets += p.total_sets
+        have_sets += std.num.min(p.have_sets, p.total_sets)
+        total_roms += p.total_roms
+        have_roms += std.num.min(p.have_roms, p.total_roms)
+    }
+    let set_pct: f32 = if total_sets == 0 { 0.0 } else { have_sets.to_f32() / total_sets.to_f32() }
+    let rom_pct: f32 = if total_roms == 0 { 0.0 } else { have_roms.to_f32() / total_roms.to_f32() }
+    v.scroll("stats-view", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        poraui.columns(mut v, "kpi-row", poraui.Columns { min_width: 180.0, gap: 12.0, most: 4 }) { mut v =>
+            poraui.card(mut v, "kpi-profiles", t, poraui.Card { padding: 14.0, gap: 4.0 }) { mut v =>
+                poraui.card_description(mut v, "Profiles", t)
+                poraui.heading(mut v, "val", app.group_digits(profiles), t, .H2)
+            }
+            poraui.card(mut v, "kpi-sets", t, poraui.Card { padding: 14.0, gap: 4.0 }) { mut v =>
+                poraui.card_description(mut v, "Sets", t)
+                poraui.heading(mut v, "val", "${app.group_digits(have_sets)} / ${app.group_digits(total_sets)}", t, .H2)
+            }
+            poraui.card(mut v, "kpi-roms", t, poraui.Card { padding: 14.0, gap: 4.0 }) { mut v =>
+                poraui.card_description(mut v, "ROMs", t)
+                poraui.heading(mut v, "val", "${app.group_digits(have_roms)} / ${app.group_digits(total_roms)}", t, .H2)
+            }
+            poraui.card(mut v, "kpi-missing", t, poraui.Card { padding: 14.0, gap: 4.0 }) { mut v =>
+                poraui.card_description(mut v, "Missing ROMs", t)
+                poraui.heading(mut v, "val", app.group_digits(total_roms - have_roms), t, .H2)
+            }
+        }
+        poraui.card(mut v, "completion-card", t, poraui.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+            v.row("comp-row", ui.Box { w: .Fill, align: .Center, gap: 24.0 }) { mut v =>
+                poraui.progress_circle(mut v, "rom-ring", "ROM Completion", rom_pct, t, poraui.ProgressCircle {
+                    size: 76.0,
+                    thickness: 7.0,
+                    color: .Accent,
+                    show_value: true,
+                })
+                v.col("bars", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                    poraui.progress_bar(mut v, "sets-bar", "By sets", .Some(set_pct), t, poraui.Progress { width: 360.0, color: .Success })
+                    poraui.progress_bar(mut v, "roms-bar", "By ROMs", .Some(rom_pct), t, poraui.Progress { width: 360.0, color: .Accent })
+                }
+            }
+        }
+        for panel in screen.panels {
+            if panel is .Grid { table, .. } {
+                let row_h: f32 = row_height(g.density)
+                let kpi_cols: f32 = std.f32.clamp(std.f32.floor((content_width(v.width()) + 12.0) / 192.0), 1.0, 4.0)
+                let kpi_h: f32 = std.f32.ceil(4.0 / kpi_cols) * 96.0
+                let used: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + kpi_h + 112.0 + TABLE_CHROME_H + 14.0 * 2.0
+                draw_table_box(mut v, g, table, rows_fitting(content_height(v.height()) - used, row_h, 5), row_h)
+            }
+        }
+    }
+}
+
+priv fn draw_status_bar(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
+    let t: poraui.theme.Theme = g.theme
+    poraui.surface(mut v, "status-bar", t, .Secondary, ui.Box {
+        w: .Fill,
+        pad: ui.Insets.xy(14.0, 6.0),
+    }) { mut v =>
+        v.row("status-row", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            poraui.text(mut v, "db", screen.status_left, t, poraui.Text { muted: true, size: t.font_xs })
+            v.spacer("gap", .Fill, .Hug)
+            if app.busy(g.core) {
+                poraui.spinner(mut v, "busy-spin", "Working", t, .Accent, 14.0)
+            }
+            poraui.text(mut v, "msg", screen.status_right, t, poraui.Text { size: t.font_xs, face: ui.FACE_MEDIUM })
+        }
+    }
+}
+
+/// Root PoraUI view tree for Rommue.
+pub fn draw_app(g: Gui, mut v: ui.View<Event>) {
+    let screen: app.Screen = app.screen(g.core)
+    let t: poraui.theme.Theme = g.theme
+    let bg: ui.Style = ui.Style { bg: .Some(poraui.ink(t.background)) }
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(bg) }) { mut v =>
+        v.row("shell", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: titlebar_h() } }) { mut v =>
+            draw_sidebar(g, screen, mut v)
+            v.col("workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                draw_header(g, screen, mut v)
+                match g.core.view {
+                    .Profiles => draw_profiles_view(g, screen, mut v),
+                    .Scanner => draw_scanner_view(g, screen, mut v),
+                    .Builder => draw_builder_view(g, screen, mut v),
+                    .Statistics => draw_statistics_view(g, screen, mut v),
+                }
+                draw_status_bar(g, screen, mut v)
+            }
+        }
+        // macOS: title over the free strip the window buttons sit in (see `titlebar_h`).
+        if titlebar_h() > 0.0 {
+            v.row("titlebar", ui.Box { w: .Fill, h: .Fixed(titlebar_h()), align: .Center, justify: .Center }) { mut v =>
+                poraui.text(mut v, "title", "${app.APP_NAME} ${app.APP_VERSION}", t, poraui.Text { muted: true, size: t.font_xs, face: ui.FACE_MEDIUM })
+            }
+        }
+        // Global keyboard navigation shortcuts (disabled while a modal is open).
+        if screen.dialog.is_none() && screen.menu.is_empty() {
+            v.key(.Up, ui.Mods {}, Event.Step { delta: -1 })
+            v.key(.Down, ui.Mods {}, Event.Step { delta: 1 })
+            v.key(.PageUp, ui.Mods {}, Event.Step { delta: -10 })
+            v.key(.PageDown, ui.Mods {}, Event.Step { delta: 10 })
+            v.key(.Enter, ui.Mods {}, Event.Activate)
+            for b in screen.actions {
+                if b.command == .RemoveSelected && b.enabled {
+                    v.key(.Delete, ui.Mods {}, run_cmd(.RemoveSelected))
+                }
+            }
+        }
+        draw_overlays(g, screen, mut v)
+        poraui.toast_region(mut v, "toasts", g.notices.view_of(), t) { key => Event.DismissToast { key: key.clone() } }
+    }
+}

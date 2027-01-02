@@ -301,7 +301,7 @@ priv fn help_dialog_screen() -> Dialog {
         panels: [
             .Text {
                 lines: [
-                    "1. Profiles: press \"Import DAT\" (Logiqx, MAME, software list or clrmamepro).",
+                    "1. Profiles: press \"Import DAT\" or drop .dat, .xml, .zip, .rar, or .7z files.",
                     "2. Select the profile and press \"Load selected profiles\".",
                     "3. Scanner: press \"Scan\", add your ROM folders and press \"Start\".",
                     "4. Review the Log, then press \"Apply fixes\".",

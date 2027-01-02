@@ -12,6 +12,7 @@ Lock {
       name: "color"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
       commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
       hash: "blake3:9cb46064a6e66cc55a359c3e91f9c18f2f21995791c74699faa47ee4bf82123f"
       path: "pkg/color"
@@ -25,12 +26,86 @@ Lock {
       path: "pkg/gpu"
     }
     LockedDep {
+      name: "image"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
+      commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
+      hash: "blake3:8aaa27cadfc5679d94e1f2318e46d7585da73fc8a3e0a0219c65487ca7d1b53b"
+      path: "pkg/image"
+    }
+    LockedDep {
       name: "motion"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
       commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
       hash: "blake3:e0fbc2433a88a72735f1f34e0edc7455e286ec71bb3fa415cb9e18f02223f40e"
       path: "pkg/motion"
+    }
+    LockedDep {
+      name: "poraui"
+      url: "https://github.com/Porabuild/PoraUI.git"
+      version: "0.6.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "c413c0a95eeedb3a999344f5a73f037352ad9959"
+      hash: "blake3:b845b6ed679deeaee9356a3f3d70b3f9c27f0d059f992347d855a74f9f90dda1"
+      path: "bindings/blood/packages/components"
+      deps: ["color", "motion", "poraui.core", "poraui.theme", "svg", "ui", "ui.doc", "ui.tokens"]
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "poraui.capture"
+      url: "https://github.com/Porabuild/PoraUI.git"
+      version: "0.6.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "c413c0a95eeedb3a999344f5a73f037352ad9959"
+      hash: "blake3:d2c7b1dc8cd4e9fb11ac597dfcad5cce378bc35615baa1cf32309ba5771d26f7"
+      path: "bindings/blood/packages/headless"
+      deps: ["image", "poraui.scene", "poraui.theme", "ui"]
+      caps: [.Env, .Fs, .Process, .Stdio]
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "poraui.core"
+      url: "https://github.com/Porabuild/PoraUI.git"
+      version: "0.6.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "c413c0a95eeedb3a999344f5a73f037352ad9959"
+      hash: "blake3:e6284cd0344e72c3a62b6de4c37b064bc17ba52abe007dc3eb14829d658ff3a7"
+      path: "bindings/blood/packages/core"
+      deps: ["color"]
+    }
+    LockedDep {
+      name: "poraui.scene"
+      url: "https://github.com/Porabuild/PoraUI.git"
+      version: "0.6.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "c413c0a95eeedb3a999344f5a73f037352ad9959"
+      hash: "blake3:0ec617eefcea0d86427e49d72e6beafcbcb637e86beff29e5716801fc14aa5f8"
+      path: "bindings/blood/packages/scene"
+      deps: ["ui"]
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "poraui.theme"
+      url: "https://github.com/Porabuild/PoraUI.git"
+      version: "0.6.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "c413c0a95eeedb3a999344f5a73f037352ad9959"
+      hash: "blake3:2352fde9753477b70d6e8ee8f4c62c71bf33c21da798284721d3bfd391812b1a"
+      path: "bindings/blood/packages/theme"
+      deps: ["color", "poraui.core"]
+    }
+    LockedDep {
+      name: "svg"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
+      commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
+      hash: "blake3:9028fbfa597b864427468a492b55cd0b2a00bbe9a33968771565f45d036ff7d5"
+      path: "pkg/svg"
+      deps: ["color", "xml"]
     }
     LockedDep {
       name: "ui"
@@ -45,6 +120,17 @@ Lock {
       allow_callbacks: ["blood_ui_live_relayout_cb"]
     }
     LockedDep {
+      name: "ui.app"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
+      commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
+      hash: "blake3:5611d5683b675b9d852eef67b7c073dbe9d0b7192db7c93cefd9fc70b743ee60"
+      path: "pkg/ui/app"
+      deps: ["ui", "ui.tokens"]
+      allow_ffi: true
+    }
+    LockedDep {
       name: "ui.authority"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -56,6 +142,7 @@ Lock {
       name: "ui.doc"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
       commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
       hash: "blake3:a8cfa810c9774309461c7d920e3be0f92a72dc55d3ca08c1b24fd8438bc926fa"
       path: "pkg/ui/doc"
