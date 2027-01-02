@@ -6,6 +6,7 @@ pub const TABLES: u64 = 8
 pub enum Event {
     App(app.Msg),
     ToggleTheme,
+    SetDensity { index: u64 },
     List { table: app.TableId, event: poraui.ListEvent },
     ColResize { col: u64, kind: ui.DragKind, dx: f32, avail_w: f32 },
     NavTab { nav: poraui.Navigation },
@@ -36,6 +37,7 @@ pub struct Gui {
     pub profile_widths: Vec<f32> = [],
     pub drag_col: Option<u64> = .None,
     pub drag_start_w: f32 = 0.0,
+    pub density: Density = .Compact,
 }
 
 priv fn empty_collections() -> Vec<poraui.Collection> {
@@ -58,12 +60,14 @@ priv fn empty_columns() -> Vec<Vec<poraui.TableColumn>> {
 pub fn new_gui(move core: app.State, dark: bool) -> Gui {
     let mode: poraui.theme.Appearance = if dark { .Dark } else { .Light }
     let profile_widths: Vec<f32> = load_profile_widths(core.library.profile_columns)
+    let density: Density = density_from_index(core.library.row_density)
     let g: Gui = Gui {
         core: move core,
         theme: poraui.theme.Theme.skin(mode, .BloodRed),
         tables: empty_collections(),
         columns: empty_columns(),
         profile_widths: move profile_widths,
+        density,
     }
     sync_tables(mut g)
     g
@@ -114,9 +118,8 @@ priv fn column_sizing(table: app.Table, idx: u64) -> ui.Sizing {
 }
 
 priv fn is_visible_profile_col(idx: u64) -> bool {
-    // Keep the Profiles table crisp and readable without clipping on 1280px+ screens.
-    // Full metadata (Added, Last Scan, Name, Path) stays accessible via Properties.
-    idx <= 4
+    // Rows keep every column; `visible_profile_cols` picks what fits the window width.
+    idx < PROFILE_STATUS_COL
 }
 
 priv fn is_visible_rom_col(idx: u64) -> bool {
@@ -155,7 +158,7 @@ priv fn make_columns(table: app.Table) -> Vec<poraui.TableColumn> {
 /// Maps a visible column index in our PoraUI table back to the underlying `app.Table` column index.
 priv fn raw_column_index(table_id: app.TableId, display_col: u64) -> Option<u64> {
     match table_id {
-        .Profiles => if display_col <= 4 { .Some(display_col) } else { .None },
+        .Profiles => if display_col < PROFILE_STATUS_COL { .Some(display_col) } else { .None },
         .Sets => if display_col <= 4 { .Some(display_col) } else { .None },
         _ => .Some(display_col),
     }
@@ -259,6 +262,11 @@ priv fn handle_event(mut g: Gui, move event: Event) needs { std.sys.Fs, std.sys.
         .ToggleTheme => {
             let next: poraui.theme.Appearance = if g.theme.is_dark() { .Light } else { .Dark }
             g.theme = poraui.theme.Theme.skin(next, .BloodRed)
+        },
+        .SetDensity { index } => {
+            g.density = density_from_index(index)
+            app.update(mut g.core, app.Msg.SetRowDensity { index })
+            g.table_rev += 1
         },
         .List { table, event: ev } => {
             g.focus = table

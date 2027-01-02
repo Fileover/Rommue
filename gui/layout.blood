@@ -1,0 +1,136 @@
+/// Window-size-aware layout: row density, how many table rows fit, and width breakpoints.
+/// Every view sizes its tables from the real window so they fill the height on any screen ratio,
+/// the way Romulus does, instead of showing a fixed number of rows.
+namespace gui
+
+/// Table row density, chosen in the sidebar and saved in `library.json` (0, 1 or 2).
+pub enum Density {
+    Dense,
+    Compact,
+    Comfortable,
+}
+
+pub fn density_from_index(index: u64) -> Density {
+    match index {
+        0 => .Dense,
+        2 => .Comfortable,
+        _ => .Compact,
+    }
+}
+
+pub fn density_index(d: Density) -> u64 {
+    match d {
+        .Dense => 0,
+        .Compact => 1,
+        .Comfortable => 2,
+    }
+}
+
+pub fn density_label(d: Density) -> str {
+    match d {
+        .Dense => "Dense",
+        .Compact => "Normal",
+        .Comfortable => "Roomy",
+    }
+}
+
+/// Row height in points. PoraUI lists refuse rows under 24 pt, so Dense stops there.
+pub fn row_height(d: Density) -> f32 {
+    match d {
+        .Dense => 24.0,
+        .Compact => 30.0,
+        .Comfortable => 38.0,
+    }
+}
+
+/// Fixed heights measured from the PoraUI components this shell uses.
+pub const HEADER_H: f32 = 56.0
+pub const STATUS_H: f32 = 26.0
+pub const VIEW_PAD: f32 = 16.0
+pub const VIEW_GAP: f32 = 12.0
+pub const FIELD_H: f32 = 32.0
+/// Table header (40) plus the tray and surface insets around the rows (4 + 4 + 4).
+pub const TABLE_CHROME_H: f32 = 52.0
+pub const COUNTERS_CARD_H: f32 = 40.0
+pub const COUNTERS_ROW_H: f32 = 24.0
+pub const HEADING_H: f32 = 28.0
+pub const TABS_H: f32 = 36.0
+
+/// Below this window width the sidebar collapses to an icon rail.
+pub const RAIL_BELOW_W: f32 = 1200.0
+pub const SIDEBAR_WIDE_W: f32 = 224.0
+pub const SIDEBAR_RAIL_W: f32 = 68.0
+
+pub fn sidebar_is_rail(window_w: f32) -> bool {
+    window_w < RAIL_BELOW_W
+}
+
+pub fn sidebar_width(window_w: f32) -> f32 {
+    if sidebar_is_rail(window_w) { SIDEBAR_RAIL_W } else { SIDEBAR_WIDE_W }
+}
+
+/// Width of the workspace right of the sidebar, inside the view padding.
+pub fn content_width(window_w: f32) -> f32 {
+    std.f32.max(320.0, window_w - sidebar_width(window_w) - VIEW_PAD * 2.0)
+}
+
+/// Height left for the views between the header and the status bar.
+pub fn workspace_height(window_h: f32) -> f32 {
+    std.f32.max(0.0, window_h - HEADER_H - STATUS_H)
+}
+
+/// How many rows of `row_h` fit in `space`, never fewer than `min_rows`.
+pub fn rows_fitting(space: f32, row_h: f32, min_rows: u64) -> u64 {
+    if !space.is_finite() || !row_h.is_finite() || row_h <= 0.0 || space <= 0.0 {
+        return min_rows
+    }
+    std.num.max(min_rows, std.f32.floor(space / row_h).to_u64())
+}
+
+/// Splits `total` rows between an upper and a lower table: the lower one gets `lower_share`
+/// (0..1) but at least `lower_min`, and the upper one keeps at least `upper_min`.
+pub fn split_rows(total: u64, lower_share: f32, upper_min: u64, lower_min: u64) -> (u64, u64) {
+    let want_lower: u64 = std.f32.round(total.to_f32() * lower_share).to_u64()
+    let lower: u64 = std.num.max(lower_min, want_lower)
+    let upper: u64 = if total > lower { std.num.max(upper_min, total - lower) } else { upper_min }
+    (upper, lower)
+}
+
+/// Rough width of a labelled header button: padding, icon, gap and the label at small size.
+pub fn button_width_estimate(label: str) -> f32 {
+    24.0 + 16.0 + 6.0 + label.len().to_f32() * 7.2
+}
+
+/// True when the labelled header buttons do not fit next to the view title.
+pub fn header_needs_icons(window_w: f32, labels: Vec<str>) -> bool {
+    let title_w: f32 = 150.0
+    let avail: f32 = window_w - sidebar_width(window_w) - 32.0 - title_w
+    let need: f32 = 0.0
+    for i in 0..labels.len() {
+        need += button_width_estimate(labels[i]) + 10.0
+    }
+    need > avail
+}
+
+test "rows fill the space and respect the minimum" {
+    assert rows_fitting(600.0, 30.0, 3) == 20
+    assert rows_fitting(50.0, 30.0, 3) == 3
+    assert rows_fitting(-10.0, 30.0, 4) == 4
+    let (up, down) = split_rows(30, 0.3, 5, 4)
+    assert up == 21 && down == 9
+    let (up2, down2) = split_rows(6, 0.3, 5, 4)
+    assert up2 == 5 && down2 == 4
+}
+
+test "density round trips through its saved index" {
+    assert density_index(density_from_index(0)) == 0
+    assert density_index(density_from_index(2)) == 2
+    assert density_index(density_from_index(7)) == 1
+    assert row_height(.Dense) >= 24.0
+}
+
+test "sidebar collapses on narrow windows" {
+    assert sidebar_is_rail(1024.0)
+    assert !sidebar_is_rail(1440.0)
+    assert sidebar_width(1024.0) == SIDEBAR_RAIL_W
+}

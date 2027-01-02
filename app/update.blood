@@ -681,6 +681,10 @@ pub fn update(mut state: State, move msg: Msg) needs { std.sys.Fs, std.sys.Env, 
             state.library.profile_columns = move widths
             save_library(mut state)
         },
+        .SetRowDensity { index } => {
+            state.library.row_density = std.num.min(index, 2)
+            save_library(mut state)
+        },
         .PickerUnavailable { purpose } => { ask_path_here(mut state, purpose) },
         .CloseMenu => { state.menu_table = .None },
         .Tick => { tick(mut state) },

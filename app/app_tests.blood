@@ -207,6 +207,12 @@ priv fn drop_and_columns_flow(root: str) needs { std.sys.Fs, std.sys.Env, std.sy
     assert reloaded.library.profile_columns.len() == 6
     assert reloaded.library.profile_columns[0] == 512
     assert reloaded.library.profile_columns[1] == 110
+
+    // Row density persists across reloads and is clamped to the three known values.
+    update(mut state, .SetRowDensity { index: 2 })
+    assert new_state(data_dir).library.row_density == 2
+    update(mut state, .SetRowDensity { index: 9 })
+    assert new_state(data_dir).library.row_density == 2
 }
 
 test "drop imports dat, zip, and 7z archives and persists column widths" {

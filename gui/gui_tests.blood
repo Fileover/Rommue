@@ -59,7 +59,7 @@ priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.
     // Initial state: Dark + BloodRed, Profiles view, empty state, Navigator/Updater disabled.
     assert h.model.theme.is_dark()
     assert h.model.core.view == .Profiles
-    assert h.find("root/shell/workspace/profiles-view/empty-profiles").is_some()
+    assert h.find("root/shell/workspace/profiles-view/empty-wrap/empty-profiles").is_some()
     let nav_screen: app.Screen = app.screen(h.model.core)
     assert !nav_screen.toolbar[3].enabled
     assert !nav_screen.toolbar[4].enabled
@@ -71,7 +71,7 @@ priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.
     assert h.model.theme.is_dark()
 
     // Import DAT through the empty-state button.
-    click_and_pump(mut h, "root/shell/workspace/profiles-view/empty-profiles/actions/empty-import/action")
+    click_and_pump(mut h, "root/shell/workspace/profiles-view/empty-wrap/empty-profiles/actions/empty-import/action")
     let effs: Vec<app.Effect> = app.take_effects(mut h.model.core)
     assert effs.len() == 1
     app.update(mut h.model.core, app.Msg.PathChosen { purpose: .ImportDat, path: dat_path })
@@ -80,16 +80,18 @@ priv fn run_poraui_workflow(root: str) needs { std.sys.Fs, std.sys.Env, std.sys.
     assert h.model.core.rows.len() == 1
     assert h.model.tables[table_index(.Profiles)].total() == 1
 
-    // Drag Profiles columns 0 and 1 to resize and confirm persistence on reload.
+    // Drag Profiles columns 1 and 2 to resize and confirm persistence on reload.
+    // Description fills the rest of the row, so it has no draggable divider.
     let initial_widths: Vec<f32> = resolve_profile_widths(h.model.profile_widths, 1088.0)
-    drag_and_pump(mut h, "root/shell/workspace/profiles-view/profiles-table/head/resize-0", 80.0)
+    assert h.find("root/shell/workspace/profiles-view/profiles-table/head/resize-0").is_some()
     drag_and_pump(mut h, "root/shell/workspace/profiles-view/profiles-table/head/resize-1", 40.0)
-    let expected_w0: u64 = std.f32.round(clamp_profile_col(0, initial_widths[0] + 80.0)).to_u64()
+    drag_and_pump(mut h, "root/shell/workspace/profiles-view/profiles-table/head/resize-2", 30.0)
     let expected_w1: u64 = std.f32.round(clamp_profile_col(1, initial_widths[1] + 40.0)).to_u64()
+    let expected_w2: u64 = std.f32.round(clamp_profile_col(2, initial_widths[2] + 30.0)).to_u64()
     let reloaded: Gui = new_gui(app.new_state(data_dir), true)
     assert reloaded.profile_widths.len() == PROFILE_COL_COUNT
-    assert std.f32.round(reloaded.profile_widths[0]).to_u64() == expected_w0
     assert std.f32.round(reloaded.profile_widths[1]).to_u64() == expected_w1
+    assert std.f32.round(reloaded.profile_widths[2]).to_u64() == expected_w2
 
     // Dropping a .zip archive on Profiles imports its DAT and emits a toast notice.
     handle_dropped_files(mut h.model, [zip_path.clone()])

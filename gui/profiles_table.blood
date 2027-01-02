@@ -1,31 +1,42 @@
 /// PoraUI-styled virtualized Profiles table with draggable, persistent column widths.
 namespace gui
 
-pub const PROFILE_COL_COUNT: u64 = 6
+/// Width slots: the ten `app` Profiles columns by their index, then the Status badge column.
+pub const PROFILE_COL_COUNT: u64 = 11
+pub const PROFILE_STATUS_COL: u64 = 10
 priv const HANDLE_W: f32 = 8.0
+/// Description keeps at least this width before wide-screen columns are added.
+priv const DESC_COMFORT_W: f32 = 420.0
 
 priv fn profile_col_min(col: u64) -> f32 {
     match col {
-        0 => 140.0,
+        0 => 200.0,
         1 => 64.0,
         2 => 76.0,
         3 => 80.0,
         4 => 72.0,
+        5 => 64.0,
+        6 | 7 => 112.0,
+        8 | 9 => 112.0,
         _ => 88.0,
     }
 }
 
 priv fn profile_col_max(col: u64) -> f32 {
-    if col == 0 { 960.0 } else { 420.0 }
+    if col == 0 { 4096.0 } else { 420.0 }
 }
 
-priv fn profile_col_default(col: u64, avail_w: f32) -> f32 {
+priv fn profile_col_default(col: u64) -> f32 {
     match col {
-        0 => std.f32.clamp(avail_w - 504.0 - HANDLE_W * PROFILE_COL_COUNT.to_f32(), 160.0, 960.0),
+        0 => 420.0,
         1 => 96.0,
         2 => 96.0,
         3 => 104.0,
         4 => 96.0,
+        5 => 72.0,
+        6 | 7 => 136.0,
+        8 => 180.0,
+        9 => 160.0,
         _ => 112.0,
     }
 }
@@ -38,29 +49,33 @@ pub fn clamp_profile_col(col: u64, width: f32) -> f32 {
 }
 
 /// Converts stored integer widths from `library.json` into clamped logical point widths.
+/// Accepts the current 11-slot layout and the earlier 6-slot one (five columns and Status).
 pub fn load_profile_widths(saved: Vec<u64>) -> Vec<f32> {
-    if saved.len() < PROFILE_COL_COUNT {
-        return []
-    }
     let out: Vec<f32> = []
     for i in 0..PROFILE_COL_COUNT {
-        out.push(clamp_profile_col(i, saved[i].to_f32()))
+        out.push(profile_col_default(i))
+    }
+    if saved.len() >= PROFILE_COL_COUNT {
+        for i in 0..PROFILE_COL_COUNT {
+            out[i] = clamp_profile_col(i, saved[i].to_f32())
+        }
+    } else if saved.len() == 6 {
+        for i in 0..5 {
+            out[i] = clamp_profile_col(i, saved[i].to_f32())
+        }
+        out[PROFILE_STATUS_COL] = clamp_profile_col(PROFILE_STATUS_COL, saved[5].to_f32())
     }
     out
 }
 
-/// Resolves active Profiles column widths, auto-fitting Description when no widths are saved.
+/// Resolves active Profiles column widths: saved widths where present, defaults elsewhere.
 pub fn resolve_profile_widths(saved_widths: Vec<f32>, avail_w: f32) -> Vec<f32> {
     let out: Vec<f32> = []
-    if saved_widths.len() >= PROFILE_COL_COUNT {
-        for i in 0..PROFILE_COL_COUNT {
-            out.push(clamp_profile_col(i, saved_widths[i]))
-        }
-        return out
-    }
     for i in 0..PROFILE_COL_COUNT {
-        out.push(clamp_profile_col(i, profile_col_default(i, avail_w)))
+        let w: f32 = if i < saved_widths.len() { saved_widths[i] } else { profile_col_default(i) }
+        out.push(clamp_profile_col(i, w))
     }
+    let _ = avail_w
     out
 }
 
@@ -73,7 +88,39 @@ pub fn profile_widths_u64(widths: Vec<f32>) -> Vec<u64> {
     out
 }
 
-/// Stable node id for a Profiles column resize grip (`resize-0` .. `resize-5`).
+/// Columns shown at this width, in order: Description, Version, Have Sets, Have ROMs, Filemode,
+/// then Added, Last Scan, Name, Path and Shared while Description keeps `DESC_COMFORT_W`,
+/// then Status. Wide and ultrawide windows show what Romulus shows; narrow ones stay readable.
+pub fn visible_profile_cols(widths: Vec<f32>, avail_w: f32) -> Vec<u64> {
+    let cols: Vec<u64> = [0, 1, 2, 3, 4]
+    let used: f32 = DESC_COMFORT_W + HANDLE_W * 6.0 + widths[PROFILE_STATUS_COL]
+    for i in 1..5 {
+        used += widths[i] + HANDLE_W
+    }
+    let extras: [u64; 5] = [6, 7, 8, 9, 5]
+    for e in extras {
+        if used + widths[e] + HANDLE_W <= avail_w {
+            used += widths[e] + HANDLE_W
+            cols.push(e)
+        }
+    }
+    cols.push(PROFILE_STATUS_COL)
+    cols
+}
+
+/// Description takes whatever the other visible columns leave.
+pub fn description_width(widths: Vec<f32>, cols: Vec<u64>, avail_w: f32) -> f32 {
+    let others: f32 = 0.0
+    for c in cols {
+        others += HANDLE_W
+        if c != 0 {
+            others += widths[c]
+        }
+    }
+    std.f32.max(profile_col_min(0), avail_w - others)
+}
+
+/// Stable node id for a Profiles column resize grip (`resize-1` .. `resize-10`, by width slot).
 pub fn profile_resize_handle_id(col: u64) -> ui.Id {
     ui.Id.root()
         .child("shell")
@@ -143,16 +190,23 @@ priv fn pt_elevated(t: poraui.theme.Theme, c: poraui.core.RgbaColor, radius: f32
 }
 
 priv fn pt_col_title(table: app.Table, col: u64) -> str {
-    if col < 5 && col < table.columns.len() {
+    if col < PROFILE_STATUS_COL && col < table.columns.len() {
         table.columns[col].title.clone()
     } else {
         "Status"
     }
 }
 
+/// Rows carry every `app` column after the label, then the Status badge text last.
 priv fn pt_cell_text(row: view poraui.Item, col: u64) -> view str {
     if col == 0 {
         return row.label
+    }
+    if col == PROFILE_STATUS_COL {
+        if row.cells.is_empty() {
+            return ""
+        }
+        return row.cells[row.cells.len() - 1]
     }
     if col <= row.cells.len() {
         return row.cells[col - 1]
@@ -160,11 +214,18 @@ priv fn pt_cell_text(row: view poraui.Item, col: u64) -> view str {
     ""
 }
 
+/// The `app` model sorts Profiles by these columns.
+priv fn pt_sortable(col: u64) -> bool {
+    col <= 4 || col == 6 || col == 7 || col == 8
+}
+
 /// Renders the Profiles table matching PoraUI's visual style, with draggable header dividers.
 pub fn draw_profiles_table(mut v: ui.View<Event>, g: Gui, table: app.Table, visible_rows: u64, row_h: f32, avail_w: f32) {
     let t: poraui.theme.Theme = g.theme
     let c: poraui.Collection = g.tables[table_index(.Profiles)]
     let widths: Vec<f32> = resolve_profile_widths(g.profile_widths, avail_w)
+    let cols: Vec<u64> = visible_profile_cols(widths, avail_w)
+    widths[0] = description_width(widths, cols, avail_w)
     let tray_radius: f32 = t.capped(t.radius * 2.5)
     let card_radius: f32 = t.capped(t.radius * 2.0)
     let row_radius: f32 = std.f32.max(0.0, card_radius - 4.0)
@@ -212,9 +273,9 @@ pub fn draw_profiles_table(mut v: ui.View<Event>, g: Gui, table: app.Table, visi
 
     v.col("profiles-table", ui.Box { w: .Fill, pad: tray_pad, style: tray_style }) { mut v =>
         v.row("head", ui.Box { w: .Fill, h: .Fixed(40.0), pad: ui.Insets.xy(4.0, 0.0), align: .Center, style: head_clip }) { mut v =>
-            for i in 0..PROFILE_COL_COUNT {
+            for i in cols {
                 let title: str = pt_col_title(table, i)
-                let sortable: bool = i < 5
+                let sortable: bool = pt_sortable(i)
                 let is_sorted: bool = table.sort_column == .Some(i)
                 let lbl: ui.StyleId = if sortable { label_sort } else { label_plain }
                 let col_w: f32 = widths[i]
@@ -238,6 +299,13 @@ pub fn draw_profiles_table(mut v: ui.View<Event>, g: Gui, table: app.Table, visi
                     v.describe(0u8, title)
                 }
                 let handle_key: str = "resize-$i"
+                if i == 0 {
+                    // Description fills the rest of the row, so its divider is not draggable.
+                    v.row(handle_key, ui.Box { w: .Fixed(HANDLE_W), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        v.rect("bar", ui.Box { w: .Fixed(t.border_width), h: .Fixed(16.0), style: sep_style })
+                    }
+                    continue
+                }
                 let hid: ui.Id = v.scope_id().child(handle_key)
                 let active: bool = g.drag_col == .Some(i) || v.is_hovered(hid)
                 let bar_w: f32 = if active { 2.0 } else { t.border_width }
@@ -253,19 +321,21 @@ pub fn draw_profiles_table(mut v: ui.View<Event>, g: Gui, table: app.Table, visi
         }
         v.col("surface", ui.Box { w: .Fill, pad: ui.Insets.all(4.0), style: body_card }) { mut v =>
             let n: u64 = c.len()
-            let stride: f32 = if row_h.is_finite() { std.f32.clamp(row_h, 24.0, 256.0) } else { 38.0 }
+            let stride: f32 = if row_h.is_finite() { std.f32.clamp(row_h, 24.0, 256.0) } else { 30.0 }
             let count: u64 = std.num.max(1u64, std.num.min(visible_rows, n))
+            // The body keeps its full height with few rows, so the counters stay at the bottom.
+            let slot_rows: u64 = std.num.max(1u64, visible_rows)
             let max_off: f32 = (n - std.num.min(n, count)).to_f32() * stride
             let cur_offset: f32 = std.f32.clamp(c.scroll_offset(), 0.0, max_off)
             if n == 0 {
-                v.row("empty", ui.Box { w: .Fill, h: .Fixed(count.to_f32() * stride), justify: .Center, align: .Center }) { mut v =>
+                v.row("empty", ui.Box { w: .Fill, h: .Fixed(slot_rows.to_f32() * stride), justify: .Center, align: .Center }) { mut v =>
                     v.text("hint", "No results", detail_style)
                 }
             } else {
                 let anchor: u64 = std.num.min(n, (cur_offset / stride).to_u64())
                 let first: u64 = if anchor > 0 { anchor - 1 } else { 0 }
                 let end: u64 = std.num.min(n, anchor + count + 2)
-                let list_h: f32 = count.to_f32() * stride
+                let list_h: f32 = slot_rows.to_f32() * stride
                 let at: ui.ListAt = ui.ListAt { first, end, anchor, top: anchor.to_f32() * stride - cur_offset, sticky: .None, count: n }
                 v.list("rows", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(ui.Style { clip_children: true, snap_children: true }) }, at) { mut v =>
                     for i in at.first..at.end {
@@ -274,10 +344,10 @@ pub fn draw_profiles_table(mut v: ui.View<Event>, g: Gui, table: app.Table, visi
                         let picked: bool = c.selected.contains(row.key)
                         let rstyle: ui.StyleId = if picked { row_picked } else { row_normal }
                         v.row_ix(source, ui.Box { w: .Fill, h: .Fixed(stride), align: .Center, gap: HANDLE_W, style: rstyle }) { mut v =>
-                            for j in 0..PROFILE_COL_COUNT {
+                            for j in cols {
                                 let cell_w: f32 = widths[j]
                                 v.col_ix(j, ui.Box { w: .Fixed(cell_w), h: .Fill, pad: ui.Insets.xy(12.0, 0.0), justify: .Center, style: clip_style }) { mut v =>
-                                    if j + 1 == PROFILE_COL_COUNT && row.status is .Some(role) {
+                                    if j == PROFILE_STATUS_COL && row.status is .Some(role) {
                                         let bi: u64 = pt_status_index(role)
                                         v.row("status", ui.Box { w: .Hug, h: .Fixed(22.0), pad: ui.Insets.xy(6.0, 0.0), align: .Center, style: badge_fills[bi] }) { mut v =>
                                             v.text("value", pt_cell_text(row, j), badge_labels[bi])

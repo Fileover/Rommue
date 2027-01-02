@@ -24,6 +24,10 @@ priv fn action_color(cmd: app.Command) -> poraui.core.Color {
 }
 
 priv fn draw_action_btn(mut v: ui.View<Event>, key: str, b: app.Button, t: poraui.theme.Theme, size: poraui.core.Size) {
+    draw_action_btn_fit(mut v, key, b, t, size, false)
+}
+
+priv fn draw_action_btn_fit(mut v: ui.View<Event>, key: str, b: app.Button, t: poraui.theme.Theme, size: poraui.core.Size, icon_only: bool) {
     let spec: poraui.Button = poraui.Button {
         variant: action_variant(b.command),
         color: action_color(b.command),
@@ -31,6 +35,7 @@ priv fn draw_action_btn(mut v: ui.View<Event>, key: str, b: app.Button, t: porau
         radius: .Md,
         disabled: !b.enabled,
         icon: icon_name(b.icon),
+        icon_only: icon_only && icon_name(b.icon).is_some(),
     }
     poraui.button(mut v, key, b.label, t, spec, run_cmd(b.command))
 }
@@ -55,8 +60,8 @@ priv fn draw_counters(mut v: ui.View<Event>, key: str, items: Vec<app.Counter>, 
 
 priv fn draw_sidebar(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
     let t: poraui.theme.Theme = g.theme
-    let narrow: bool = v.width() < 900.0
-    let width: f32 = if narrow { 68.0 } else { 224.0 }
+    let narrow: bool = sidebar_is_rail(v.width())
+    let width: f32 = sidebar_width(v.width())
     poraui.surface(mut v, "sidebar", t, .Default, ui.Box {
         w: .Fixed(width),
         h: .Fill,
@@ -131,6 +136,24 @@ priv fn draw_sidebar(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
             }
             poraui.button(mut v, "util-$i", b.label, t, util_spec, run_cmd(b.command))
         }
+        if narrow {
+            let next: u64 = (density_index(g.density) + 1) % 3
+            poraui.button(mut v, "density", "Row density: ${density_label(g.density)}", t, poraui.Button {
+                variant: .Ghost,
+                size: .Sm,
+                radius: .Md,
+                icon_only: true,
+                icon: .Some(.List),
+            }, Event.SetDensity { index: next })
+        } else {
+            poraui.text(mut v, "density-label", "ROW DENSITY", t, poraui.Text { muted: true, size: t.font_xs, face: ui.FACE_SEMIBOLD })
+            let density_items: Vec<poraui.Item> = [
+                poraui.Item { key: "dense", label: density_label(.Dense) },
+                poraui.Item { key: "compact", label: density_label(.Compact) },
+                poraui.Item { key: "comfortable", label: density_label(.Comfortable) },
+            ]
+            poraui.tabs(mut v, "density", density_items.view_of(), density_index(g.density), t, poraui.Tabs { size: .Sm, secondary: true }) { nav => Event.SetDensity { index: nav.index } }
+        }
         let mode_label: str = if t.is_dark() { "Light mode" } else { "Dark mode" }
         let mode_icon: poraui.theme.IconName = if t.is_dark() { .Sun } else { .Moon }
         poraui.button(mut v, "theme-toggle", mode_label, t, poraui.Button {
@@ -160,11 +183,16 @@ priv fn draw_header(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
         pad: ui.Insets.xy(16.0, 12.0),
         gap: 10.0,
     }) { mut v =>
+        let labels: Vec<str> = []
+        for b in screen.actions {
+            labels.push(b.label.clone())
+        }
+        let icons_only: bool = header_needs_icons(v.width(), labels)
         v.row("bar", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
             poraui.heading(mut v, "view-title", view_title(g.core.view), t, .H4)
             v.spacer("gap", .Fill, .Hug)
             for i in 0..screen.actions.len() {
-                draw_action_btn(mut v, "act-$i", screen.actions[i], t, .Sm)
+                draw_action_btn_fit(mut v, "act-$i", screen.actions[i], t, .Sm, icons_only)
             }
             if g.core.view == .Profiles && !g.core.rows.is_empty() && !g.core.selected.is_empty() {
                 poraui.button(mut v, "row-menu", "Actions", t, poraui.Button {
@@ -218,9 +246,10 @@ priv fn draw_profiles_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
                 }
             }
         }
-        // Main table or empty state
+        // Main table or empty state; both take the height left above the counters.
         let row_count: u64 = g.core.rows.len()
         if row_count == 0 {
+            v.col("empty-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
             poraui.empty_state(mut v, "empty-profiles", t, poraui.EmptyState {
                 title: "No DAT profiles yet",
                 description: "Import or drag and drop .dat, .xml, .zip, .rar, or .7z files here to begin managing your ROM collection.",
@@ -234,14 +263,15 @@ priv fn draw_profiles_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
                     icon: .Some(.Import),
                 }, run_cmd(.ImportDat))
             }
+            }
         } else {
-            let vp_w: f32 = v.width()
-            let sidebar_w: f32 = if vp_w < 900.0 { 68.0 } else { 224.0 }
-            let avail_w: f32 = std.f32.max(540.0, vp_w - sidebar_w - 48.0)
+            let avail_w: f32 = std.f32.max(540.0, content_width(v.width()) - 16.0)
+            let row_h: f32 = row_height(g.density)
+            let chrome: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + FIELD_H + VIEW_GAP * 2.0 + TABLE_CHROME_H + COUNTERS_CARD_H
+            let visible_rows: u64 = rows_fitting(v.height() - chrome, row_h, 3)
             for panel in screen.panels {
                 if panel is .Grid { table, .. } {
-                    let visible_rows: u64 = std.num.clamp(((v.height() - 250.0) / 38.0).to_u64(), 6u64, 18u64)
-                    draw_profiles_table(mut v, g, table, visible_rows, 38.0, avail_w)
+                    draw_profiles_table(mut v, g, table, visible_rows, row_h, avail_w)
                 }
             }
         }
@@ -277,7 +307,11 @@ priv fn draw_scanner_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
         }
         return
     }
-    v.scroll("scanner-view", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+    // Sets above, ROMs below, splitting the window height the way Romulus does (about 70/30).
+    let row_h: f32 = row_height(g.density)
+    let scan_chrome: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + TABS_H + FIELD_H + HEADING_H * 2.0 + TABLE_CHROME_H * 2.0 + COUNTERS_ROW_H * 2.0 + VIEW_GAP * 7.0
+    let (set_rows, rom_rows) = split_rows(rows_fitting(v.height() - scan_chrome, row_h, 9), 0.3, 5, 4)
+    v.col("scanner-view", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
         // Tab bar + filter toggles (from screen.rail)
         v.row("tabs-bar", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
             for panel in screen.panels {
@@ -364,8 +398,11 @@ priv fn draw_scanner_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
                 },
                 .Grid { table, .. } => {
                     grid_seen += 1
-                    let vis: u64 = if grid_seen == 1 { 7u64 } else { 5u64 }
-                    draw_table_box(mut v, g, table, vis, 34.0)
+                    let vis: u64 = if grid_seen == 1 { set_rows } else { rom_rows }
+                    // Fixed slot so a short list does not pull the panels below it upwards.
+                    v.col("grid-slot-$grid_seen", ui.Box { w: .Fill, h: .Fixed(vis.to_f32() * row_h + TABLE_CHROME_H) }) { mut v =>
+                        draw_table_box(mut v, g, table, vis, row_h)
+                    }
                 },
                 .Counters { items, notes } => {
                     ctr_seen += 1
@@ -377,8 +414,41 @@ priv fn draw_scanner_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
     }
 }
 
+/// Estimated height of the Builder metadata card: title, text fields in one or two columns, checks.
+priv fn builder_form_height(screen: app.Screen, window_w: f32) -> f32 {
+    let text_fields: u64 = 0
+    for panel in screen.panels {
+        if panel is .Form { fields } {
+            for f in fields {
+                if f.kind == .Text {
+                    text_fields += 1
+                }
+            }
+        }
+    }
+    let cols: u64 = if content_width(window_w) >= 532.0 { 2 } else { 1 }
+    let field_rows: u64 = (text_fields + cols - 1) / cols
+    16.0 * 2.0 + 24.0 + field_rows.to_f32() * 66.0 + 28.0 + 10.0 * 2.0
+}
+
 priv fn draw_builder_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
     let t: poraui.theme.Theme = g.theme
+    // Sets list above the files list (about 60/40), under the metadata card.
+    let row_h: f32 = row_height(g.density)
+    let grids: u64 = 0
+    let has_progress: bool = false
+    for panel in screen.panels {
+        if panel is .Grid { .. } {
+            grids += 1
+        } else if panel is .Progress { .. } {
+            has_progress = true
+        }
+    }
+    let progress_h: f32 = if has_progress { 76.0 + VIEW_GAP } else { 0.0 }
+    let used: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + builder_form_height(screen, v.width()) + progress_h + (TABLE_CHROME_H + VIEW_GAP) * grids.to_f32() + COUNTERS_ROW_H + VIEW_GAP
+    let total_rows: u64 = rows_fitting(v.height() - used, row_h, 6)
+    let (set_rows, file_rows) = if grids >= 2 { split_rows(total_rows, 0.4, 3, 3) } else { (total_rows, 0u64) }
+    let grid_seen: u64 = 0
     v.scroll("builder-view", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
         for panel in screen.panels {
             match panel {
@@ -417,7 +487,11 @@ priv fn draw_builder_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) {
                     }
                 },
                 .Grid { table, .. } => {
-                    draw_table_box(mut v, g, table, 5u64, 34.0)
+                    grid_seen += 1
+                    let vis: u64 = if grid_seen == 1 { set_rows } else { file_rows }
+                    v.col("grid-slot-$grid_seen", ui.Box { w: .Fill, h: .Fixed(vis.to_f32() * row_h + TABLE_CHROME_H) }) { mut v =>
+                        draw_table_box(mut v, g, table, vis, row_h)
+                    }
                 },
                 .Counters { items, notes } => {
                     draw_counters(mut v, "b-counters", items, notes, t)
@@ -478,7 +552,11 @@ priv fn draw_statistics_view(g: Gui, screen: app.Screen, mut v: ui.View<Event>) 
         }
         for panel in screen.panels {
             if panel is .Grid { table, .. } {
-                draw_table_box(mut v, g, table, 10u64, 38.0)
+                let row_h: f32 = row_height(g.density)
+                let kpi_cols: f32 = std.f32.clamp(std.f32.floor((content_width(v.width()) + 12.0) / 192.0), 1.0, 4.0)
+                let kpi_h: f32 = std.f32.ceil(4.0 / kpi_cols) * 96.0
+                let used: f32 = HEADER_H + STATUS_H + VIEW_PAD * 2.0 + kpi_h + 112.0 + TABLE_CHROME_H + 14.0 * 2.0
+                draw_table_box(mut v, g, table, rows_fitting(v.height() - used, row_h, 5), row_h)
             }
         }
     }

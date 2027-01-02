@@ -1,5 +1,5 @@
 /// Desktop entry point for Rommue on PoraUI (Blood 0.0.30).
-/// Supports interactive window mode and offscreen `--snap <path.png>` capture for verification.
+/// Supports interactive window mode and offscreen `--snap <path.png> [--size WxH]` capture for verification.
 namespace gui
 
 priv const WINDOW_W: f32 = 1360.0
@@ -97,6 +97,17 @@ priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Pro
     let view_name: str = flag_value(args, "--view")
     let dialog_name: str = flag_value(args, "--dialog")
     let snap: str = flag_value(args, "--snap")
+    // `--size 1440x900` sets the offscreen capture size, to check layouts on other screen ratios.
+    let snap_w: f32 = WINDOW_W
+    let snap_h: f32 = WINDOW_H
+    let size_flag: str = flag_value(args, "--size")
+    if !size_flag.is_empty() {
+        let parts: Vec<str> = size_flag.split("x")
+        if parts.len() == 2 {
+            snap_w = std.f32.clamp((parts[0].parse_u64() ?? 1360u64).to_f32(), 640.0, 7680.0)
+            snap_h = std.f32.clamp((parts[1].parse_u64() ?? 820u64).to_f32(), 480.0, 4320.0)
+        }
+    }
     let g: Gui = new_gui(app.new_state(data), dark)
     apply_initial_scene(mut g, view_name, dialog_name)
 
@@ -110,7 +121,7 @@ priv fn start(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Pro
         }
         return poraui.capture.run<Gui, Event>(
             "${app.APP_NAME} ${app.APP_VERSION}",
-            poraui.capture.Size { width: WINDOW_W.to_u64(), height: WINDOW_H.to_u64() },
+            poraui.capture.Size { width: snap_w.to_u64(), height: snap_h.to_u64() },
             opts,
             mut g,
         )
