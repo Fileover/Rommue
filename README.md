@@ -20,11 +20,11 @@ Requirements:
 - Clang 16+ and `lld-link` (LLVM)
 - Visual Studio Build Tools with the C++ desktop workload and a Windows SDK
 - [7-Zip](https://www.7-zip.org/), used at run time for 7z/RAR and for writing archives
-- Blood **0.0.25** (the version pinned in `workspace.blood`)
+- Blood **0.0.30** (the version pinned in `workspace.blood`)
 
 ```powershell
 irm https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1 -OutFile install.ps1
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Version 0.0.25
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Version 0.0.30
 # open a new window, then in this folder:
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
