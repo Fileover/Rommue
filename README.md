@@ -95,3 +95,9 @@ images, menus, multiple windows and background work, all of which this interface
 - ROM header skipping
 - Romcenter and OfflineList DATs
 - Scan hash cache (every scan reads the files again)
+
+## Credits
+
+Rommue is modelled on [Romulus](https://romulus.dats.site/) by F0XHOUND. The original Delphi
+source is archived at [yonailo/romulus](https://github.com/yonailo/romulus). Rommue copies no code
+or assets from it.
