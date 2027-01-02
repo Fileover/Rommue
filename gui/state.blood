@@ -1,0 +1,461 @@
+/// PoraUI window state, retained `Collection` caches, `ui.App` implementation, and event pump.
+namespace gui
+
+pub const TABLES: u64 = 8
+
+pub enum Event {
+    App(app.Msg),
+    ToggleTheme,
+    List { table: app.TableId, event: poraui.ListEvent },
+    ColResize { col: u64, kind: ui.DragKind, dx: f32, avail_w: f32 },
+    NavTab { nav: poraui.Navigation },
+    NavRadio { field: app.FieldId, nav: poraui.Navigation },
+    NavCategory { nav: poraui.Navigation },
+    OpenRowMenu { table: app.TableId },
+    Step { delta: i64 },
+    Activate,
+    Dismiss,
+    DismissToast { key: str },
+}
+
+pub struct Gui {
+    pub core: app.State,
+    pub theme: poraui.theme.Theme,
+    pub focus: app.TableId = .Profiles,
+    pub overlay: poraui.OverlayState = poraui.OverlayState {},
+    pub tables: Vec<poraui.Collection>,
+    pub columns: Vec<Vec<poraui.TableColumn>>,
+    pub table_rev: u64 = 1,
+    pub notices: Vec<poraui.Toast> = [],
+    pub notice_seq: u64 = 0,
+    pub queue: Vec<Event> = [],
+    pub last_click_table: Option<app.TableId> = .None,
+    pub last_click_row: u64 = 0,
+    pub last_click_ns: u64 = 0,
+    pub dialog_open: bool = false,
+    pub profile_widths: Vec<f32> = [],
+    pub drag_col: Option<u64> = .None,
+    pub drag_start_w: f32 = 0.0,
+}
+
+priv fn empty_collections() -> Vec<poraui.Collection> {
+    let out: Vec<poraui.Collection> = []
+    for _ in 0..TABLES {
+        out.push(poraui.Collection.new([], .Single))
+    }
+    out
+}
+
+priv fn empty_columns() -> Vec<Vec<poraui.TableColumn>> {
+    let out: Vec<Vec<poraui.TableColumn>> = []
+    for _ in 0..TABLES {
+        out.push([])
+    }
+    out
+}
+
+/// Builds a new PoraUI GUI state starting in Dark + BloodRed.
+pub fn new_gui(move core: app.State, dark: bool) -> Gui {
+    let mode: poraui.theme.Appearance = if dark { .Dark } else { .Light }
+    let profile_widths: Vec<f32> = load_profile_widths(core.library.profile_columns)
+    let g: Gui = Gui {
+        core: move core,
+        theme: poraui.theme.Theme.skin(mode, .BloodRed),
+        tables: empty_collections(),
+        columns: empty_columns(),
+        profile_widths: move profile_widths,
+    }
+    sync_tables(mut g)
+    g
+}
+
+/// Push a transient notification into `poraui.toast_region`.
+pub fn push_notice(mut g: Gui, title: str, detail: str, color: poraui.core.Color) {
+    g.notice_seq += 1
+    let key: str = "notice-${g.notice_seq}"
+    if g.notices.len() >= 3 {
+        let _ = g.notices.remove(0) catch { std.NotFound {} => poraui.Toast { key: "", title: "" } }
+    }
+    g.notices.push(poraui.Toast { key, title: title.clone(), detail: detail.clone(), color })
+}
+
+priv fn column_sizing(table: app.Table, idx: u64) -> ui.Sizing {
+    if idx == 0 {
+        return .Fill
+    }
+    let raw: f32 = table.columns[idx].width.to_f32()
+    let clamped: f32 = match table.id {
+        .Profiles => match idx {
+            1 => 82.0,
+            2 => 92.0,
+            3 => 96.0,
+            4 => 86.0,
+            _ => 86.0,
+        },
+        .Sets => match idx {
+            1 => 140.0,
+            2 => 92.0,
+            3 => 96.0,
+            _ => 120.0,
+        },
+        .Roms | .BuilderRoms => match idx {
+            1 => 92.0,
+            2 => 94.0,
+            _ => 160.0,
+        },
+        .Statistics => match idx {
+            1 | 2 | 3 => 98.0,
+            4 => 116.0,
+            _ => 88.0,
+        },
+        _ => std.f32.clamp(raw, 80.0, 260.0),
+    }
+    .Fixed(clamped)
+}
+
+priv fn is_visible_profile_col(idx: u64) -> bool {
+    // Keep the Profiles table crisp and readable without clipping on 1280px+ screens.
+    // Full metadata (Added, Last Scan, Name, Path) stays accessible via Properties.
+    idx <= 4
+}
+
+priv fn is_visible_rom_col(idx: u64) -> bool {
+    // Filename, Size, CRC32 (MD5/SHA-1 can be long hashes that crowd fixed widths).
+    idx <= 2
+}
+
+priv fn column_kept(table_id: app.TableId, idx: u64) -> bool {
+    match table_id {
+        .Profiles => is_visible_profile_col(idx),
+        .Roms | .BuilderRoms => is_visible_rom_col(idx),
+        _ => true,
+    }
+}
+
+priv fn make_columns(table: app.Table) -> Vec<poraui.TableColumn> {
+    let out: Vec<poraui.TableColumn> = []
+    for i in 0..table.columns.len() {
+        if !column_kept(table.id, i) {
+            continue
+        }
+        let title: str = table.columns[i].title.clone()
+        if table.sort_column is .Some(sorted) && sorted == i {
+            let mark: str = if table.sort_descending { " ↓" } else { " ↑" }
+            title = "$title$mark"
+        }
+        let sortable: bool = table.id == .Profiles || table.id == .Sets
+        out.push(poraui.TableColumn { title, width: column_sizing(table, i), sortable })
+    }
+    if table_has_status(table.id) {
+        out.push(poraui.TableColumn { title: "Status", width: .Fixed(104.0), sortable: false })
+    }
+    out
+}
+
+/// Maps a visible column index in our PoraUI table back to the underlying `app.Table` column index.
+priv fn raw_column_index(table_id: app.TableId, display_col: u64) -> Option<u64> {
+    match table_id {
+        .Profiles => if display_col <= 4 { .Some(display_col) } else { .None },
+        .Sets => if display_col <= 4 { .Some(display_col) } else { .None },
+        _ => .Some(display_col),
+    }
+}
+
+priv fn rebuild_table(mut g: Gui, table: app.Table) {
+    let idx: u64 = table_index(table.id)
+    let items: Vec<poraui.Item> = []
+    let selected_keys: Vec<str> = []
+    let has_status: bool = table_has_status(table.id)
+    for r in 0..table.rows {
+        let row: app.Row = app.row(g.core, table.id, r)
+        let key: str = "$r"
+        let label: str = if row.cells.len() > 0 { row.cells[0].clone() } else { "" }
+        let extra: Vec<str> = []
+        for c in 1..row.cells.len() {
+            if column_kept(table.id, c) {
+                extra.push(row.cells[c].clone())
+            }
+        }
+        let status: Option<poraui.core.Color> = .None
+        if has_status {
+            let (badge_text, tone) = status_badge(table.id, row.icon)
+            extra.push(badge_text)
+            status = .Some(tone)
+        }
+        if row.selected {
+            selected_keys.push(key.clone())
+        }
+        items.push(poraui.Item {
+            key,
+            label,
+            icon: if has_status { .None } else { icon_name(row.icon) },
+            cells: move extra,
+            status,
+        })
+    }
+    g.columns[idx] = make_columns(table)
+    let col: poraui.Collection = poraui.Collection.new(move items, .Single)
+    col.selected = poraui.core.SelectedKeys.from_keys(selected_keys.view_of(), .Single)
+    col.behavior = .Replace
+    col.required = false
+    g.tables[idx] = move col
+}
+
+priv fn sync_panel_tables(mut g: Gui, panels: Vec<app.Panel>) {
+    for panel in panels {
+        if panel is .Grid { table, .. } {
+            rebuild_table(mut g, table)
+        }
+    }
+}
+
+/// Refreshes retained `poraui.Collection` models for tables visible on the current screen/dialog.
+pub fn sync_tables(mut g: Gui) {
+    let screen: app.Screen = app.screen(g.core)
+    sync_panel_tables(mut g, screen.panels)
+    if screen.dialog is .Some(dialog) {
+        sync_panel_tables(mut g, dialog.panels)
+    }
+    g.table_rev += 1
+}
+
+/// Finds the active table currently rendered in the open dialog or main view.
+priv fn active_table(screen: app.Screen, preferred: app.TableId) -> Option<app.Table> {
+    if screen.dialog is .Some(dialog) {
+        for panel in dialog.panels {
+            if panel is .Grid { table, .. } {
+                if table.id == preferred {
+                    return .Some(table.clone())
+                }
+            }
+        }
+        for panel in dialog.panels {
+            if panel is .Grid { table, .. } {
+                return .Some(table.clone())
+            }
+        }
+        return .None
+    }
+    for panel in screen.panels {
+        if panel is .Grid { table, .. } {
+            if table.id == preferred {
+                return .Some(table.clone())
+            }
+        }
+    }
+    for panel in screen.panels {
+        if panel is .Grid { table, .. } {
+            return .Some(table.clone())
+        }
+    }
+    .None
+}
+
+priv fn handle_event(mut g: Gui, move event: Event) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    match event {
+        .App(msg) => {
+            app.update(mut g.core, move msg)
+        },
+        .ToggleTheme => {
+            let next: poraui.theme.Appearance = if g.theme.is_dark() { .Light } else { .Dark }
+            g.theme = poraui.theme.Theme.skin(next, .BloodRed)
+        },
+        .List { table, event: ev } => {
+            g.focus = table
+            match ev {
+                .Pick { index } => {
+                    let now: u64 = std.perf.now_ns()
+                    let is_double: bool = g.last_click_table == .Some(table)
+                        && g.last_click_row == index
+                        && now >= g.last_click_ns
+                        && now - g.last_click_ns < 450_000_000
+                    g.last_click_table = .Some(table)
+                    g.last_click_row = index
+                    g.last_click_ns = now
+                    if is_double && table == .Profiles {
+                        app.update(mut g.core, app.Msg.RowOpen { table, row: index })
+                    } else {
+                        app.update(mut g.core, app.Msg.RowClick { table, row: index, toggle: false, range: false })
+                    }
+                },
+                .Sort { column } => {
+                    if raw_column_index(table, column) is .Some(raw) {
+                        app.update(mut g.core, app.Msg.Sort { table, column: raw })
+                    }
+                },
+                _ => {},
+            }
+        },
+        .NavTab { nav } => {
+            app.update(mut g.core, app.Msg.PickTab { index: nav.index })
+        },
+        .NavRadio { field, nav } => {
+            app.update(mut g.core, app.Msg.Choose { field, index: nav.index })
+        },
+        .NavCategory { nav } => {
+            app.update(mut g.core, app.Msg.PickCategory { index: nav.index })
+        },
+        .OpenRowMenu { table } => {
+            let screen: app.Screen = app.screen(g.core)
+            if active_table(screen, table) is .Some(tbl) {
+                if tbl.cursor is .Some(row) {
+                    app.update(mut g.core, app.Msg.RowMenu { table, row })
+                }
+            }
+        },
+        .Step { delta } => {
+            let screen: app.Screen = app.screen(g.core)
+            if active_table(screen, g.focus) is .Some(tbl) {
+                app.update(mut g.core, app.Msg.MoveCursor { table: tbl.id, delta })
+            }
+        },
+        .Activate => {
+            let screen: app.Screen = app.screen(g.core)
+            if screen.dialog is .Some(dialog) {
+                for button in dialog.buttons {
+                    if button.command == .DialogOk && button.enabled {
+                        app.update(mut g.core, app.Msg.Run { command: .DialogOk })
+                        return
+                    }
+                }
+                return
+            }
+            if active_table(screen, g.focus) is .Some(tbl) {
+                if tbl.cursor is .Some(row) {
+                    app.update(mut g.core, app.Msg.RowOpen { table: tbl.id, row })
+                }
+            }
+        },
+        .Dismiss => {
+            let screen: app.Screen = app.screen(g.core)
+            if !screen.menu.is_empty() {
+                app.update(mut g.core, app.Msg.CloseMenu)
+            } else if screen.dialog.is_some() {
+                app.update(mut g.core, app.Msg.Run { command: .DialogClose })
+            }
+        },
+        .DismissToast { key } => {
+            g.notices.retain { n => n.key != key }
+        },
+        .ColResize { .. } => {},
+    }
+}
+
+/// Handles OS file drops on the Profiles view and emits a toast when profiles are imported.
+pub fn handle_dropped_files(mut g: Gui, move paths: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    if paths.is_empty() {
+        return
+    }
+    let before: u64 = g.core.library.profiles.len()
+    app.update(mut g.core, app.Msg.DropFiles { paths: move paths })
+    sync_tables(mut g)
+    let after: u64 = g.core.library.profiles.len()
+    if after > before {
+        let added: u64 = after - before
+        let detail: str = if added == 1 { g.core.library.profiles[after - 1].description.clone() } else { "$added profiles imported" }
+        push_notice(mut g, "DAT imported", detail, .Success)
+    }
+}
+
+/// Drains queued events through `app.update` and refreshes retained PoraUI collections.
+pub fn pump_gui(mut g: Gui) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    if g.queue.is_empty() {
+        return false
+    }
+    let pending: Vec<Event> = std.mem.replace(mut g.queue, [])
+    for ev in pending {
+        handle_event(mut g, ev.clone())
+    }
+    sync_tables(mut g)
+    let now_open: bool = app.screen(g.core).dialog.is_some()
+    g.dialog_open = now_open
+    true
+}
+
+impl ui.App<Event> for Gui {
+    fn draw(g: Gui, mut v: ui.View<Event>) {
+        draw_app(g, mut v)
+    }
+
+    fn on(mut g: Gui, msg: Event, mut cmds: ui.Cmds<Event>) {
+        let owned: Event = msg.clone()
+        match move owned {
+            .ToggleTheme => {
+                let next: poraui.theme.Appearance = if g.theme.is_dark() { .Light } else { .Dark }
+                g.theme = poraui.theme.Theme.skin(next, .BloodRed)
+            },
+            .DismissToast { key } => {
+                g.notices.retain { n => n.key != key }
+            },
+            .List { table, event } => {
+                let idx: u64 = table_index(table)
+                match event {
+                    .Scroll { .. } | .Navigate { .. } | .Focus { .. } => {
+                        let _ = g.tables[idx].apply(event, mut cmds)
+                    },
+                    .Pick { .. } | .Sort { .. } => {
+                        g.queue.push(.List { table, event })
+                    },
+                }
+            },
+            .ColResize { col, kind, dx, avail_w } => {
+                if col < PROFILE_COL_COUNT {
+                    match kind {
+                        .Start => {
+                            let current: Vec<f32> = resolve_profile_widths(g.profile_widths, avail_w)
+                            g.profile_widths = move current
+                            g.drag_col = .Some(col)
+                            g.drag_start_w = g.profile_widths[col]
+                        },
+                        .Move => {
+                            if g.drag_col == .Some(col) {
+                                let resolved: Vec<f32> = resolve_profile_widths(g.profile_widths, avail_w)
+                                resolved[col] = clamp_profile_col(col, g.drag_start_w + dx)
+                                g.profile_widths = move resolved
+                            }
+                        },
+                        .End => {
+                            if g.drag_col == .Some(col) {
+                                let resolved: Vec<f32> = resolve_profile_widths(g.profile_widths, avail_w)
+                                resolved[col] = clamp_profile_col(col, g.drag_start_w + dx)
+                                g.profile_widths = move resolved
+                                g.drag_col = .None
+                                g.queue.push(.App(app.Msg.SetProfileColumns { widths: profile_widths_u64(g.profile_widths) }))
+                            }
+                        },
+                        .Cancel => {
+                            if g.drag_col == .Some(col) {
+                                let resolved: Vec<f32> = resolve_profile_widths(g.profile_widths, avail_w)
+                                resolved[col] = clamp_profile_col(col, g.drag_start_w)
+                                g.profile_widths = move resolved
+                                g.drag_col = .None
+                            }
+                        },
+                    }
+                }
+            },
+            .NavTab { nav } => {
+                let _ = nav.focus(mut cmds)
+                g.queue.push(.NavTab { nav })
+            },
+            .NavRadio { field, nav } => {
+                let _ = nav.focus(mut cmds)
+                g.queue.push(.NavRadio { field, nav })
+            },
+            .NavCategory { nav } => {
+                let _ = nav.focus(mut cmds)
+                g.queue.push(.NavCategory { nav })
+            },
+            .App(app_msg) => {
+                // Apply typed text immediately so the next frame does not revert the input box.
+                if app_msg is .Edit { field, value } {
+                    let _ = app.type_text(mut g.core, field, value)
+                }
+                g.queue.push(.App(move app_msg))
+            },
+            other => {
+                g.queue.push(move other)
+            },
+        }
+    }
+}

@@ -1,12 +1,12 @@
-/// Desktop adapter drawing the `app` model with Blood's `pkg/ui`. Replace this package to change
-/// the look or the toolkit: `core` and `app` do not know it exists.
+/// Desktop adapter drawing the `app` model with PoraUI on Blood 0.0.30. Replace this package
+/// to change the look or the toolkit: `core` and `app` do not know it exists.
 Package {
     name: "rommue.gui"
     version: "0.1.0"
     entry: "gui.main"
     caps: [.Fs, .Process, .Env, .Clock, .Random, .Stdio]
     ffi: Ffi {
-        symbols: ["rommue_pick_path", "rommue_apply_window_icon"]
+        symbols: ["rommue_pick_path", "rommue_drop_attach", "rommue_drop_enable", "rommue_drop_poll", "rommue_drop_detach"]
         windows: Link {
             c_sources: ["native/dialogs_win.c"]
             c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
@@ -27,6 +27,11 @@ Package {
         Dep { name: "rommue.core", caps: [.Fs, .Process, .Env, .Clock, .Random] }
         Dep { name: "rommue.app", caps: [.Fs, .Process, .Env, .Clock, .Random] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "poraui.core", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.6.0", path: "bindings/blood/packages/core" } }
+        Dep { name: "poraui.theme", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.6.0", path: "bindings/blood/packages/theme" } }
+        Dep { name: "poraui", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.6.0", path: "bindings/blood/packages/components" }, allow_ffi: true }
+        Dep { name: "poraui.scene", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.6.0", path: "bindings/blood/packages/scene" }, allow_ffi: true }
+        Dep { name: "poraui.capture", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.6.0", path: "bindings/blood/packages/headless" }, allow_ffi: true, caps: [.Env, .Fs, .Process, .Stdio] }
     ]
 }

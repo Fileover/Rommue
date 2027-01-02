@@ -1,0 +1,317 @@
+/// PoraUI-styled virtualized Profiles table with draggable, persistent column widths.
+namespace gui
+
+pub const PROFILE_COL_COUNT: u64 = 6
+priv const HANDLE_W: f32 = 8.0
+
+priv fn profile_col_min(col: u64) -> f32 {
+    match col {
+        0 => 140.0,
+        1 => 64.0,
+        2 => 76.0,
+        3 => 80.0,
+        4 => 72.0,
+        _ => 88.0,
+    }
+}
+
+priv fn profile_col_max(col: u64) -> f32 {
+    if col == 0 { 960.0 } else { 420.0 }
+}
+
+priv fn profile_col_default(col: u64, avail_w: f32) -> f32 {
+    match col {
+        0 => std.f32.clamp(avail_w - 504.0 - HANDLE_W * PROFILE_COL_COUNT.to_f32(), 160.0, 960.0),
+        1 => 96.0,
+        2 => 96.0,
+        3 => 104.0,
+        4 => 96.0,
+        _ => 112.0,
+    }
+}
+
+pub fn clamp_profile_col(col: u64, width: f32) -> f32 {
+    if !width.is_finite() {
+        return profile_col_min(col)
+    }
+    std.f32.clamp(width, profile_col_min(col), profile_col_max(col))
+}
+
+/// Converts stored integer widths from `library.json` into clamped logical point widths.
+pub fn load_profile_widths(saved: Vec<u64>) -> Vec<f32> {
+    if saved.len() < PROFILE_COL_COUNT {
+        return []
+    }
+    let out: Vec<f32> = []
+    for i in 0..PROFILE_COL_COUNT {
+        out.push(clamp_profile_col(i, saved[i].to_f32()))
+    }
+    out
+}
+
+/// Resolves active Profiles column widths, auto-fitting Description when no widths are saved.
+pub fn resolve_profile_widths(saved_widths: Vec<f32>, avail_w: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if saved_widths.len() >= PROFILE_COL_COUNT {
+        for i in 0..PROFILE_COL_COUNT {
+            out.push(clamp_profile_col(i, saved_widths[i]))
+        }
+        return out
+    }
+    for i in 0..PROFILE_COL_COUNT {
+        out.push(clamp_profile_col(i, profile_col_default(i, avail_w)))
+    }
+    out
+}
+
+/// Rounds active logical widths to integer points for JSON persistence.
+pub fn profile_widths_u64(widths: Vec<f32>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..std.num.min(widths.len(), PROFILE_COL_COUNT) {
+        out.push(std.f32.round(clamp_profile_col(i, widths[i])).to_u64())
+    }
+    out
+}
+
+/// Stable node id for a Profiles column resize grip (`resize-0` .. `resize-5`).
+pub fn profile_resize_handle_id(col: u64) -> ui.Id {
+    ui.Id.root()
+        .child("shell")
+        .child("workspace")
+        .child("profiles-view")
+        .child("profiles-table")
+        .child("head")
+        .child("resize-$col")
+}
+
+/// True when `id` matches one of the Profiles column resize grips.
+pub fn is_profile_resize_handle(id: ui.Id) -> bool {
+    if id.is_none() {
+        return false
+    }
+    for i in 0..PROFILE_COL_COUNT {
+        if id == profile_resize_handle_id(i) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn pt_font(points: f32, face: u8) -> ui.Font {
+    ui.Font { size_pt: points, face, explicit_face: true }
+}
+
+priv fn pt_cap_style(c: poraui.core.RgbaColor, points: f32, face: u8) -> ui.Style {
+    ui.Style {
+        color: .Some(poraui.ink(c)),
+        font: pt_font(points, face),
+        text_trim: .Cap,
+    }
+}
+
+priv fn pt_badge_style(mut v: ui.View<Event>, role: poraui.core.Color, t: poraui.theme.Theme) -> (ui.StyleId, ui.StyleId) {
+    let soft = t.soft(role, false)
+    let mixed = poraui.ink(t.surface).over_srgb(poraui.ink(soft), soft.a)
+    let fill = poraui.core.RgbaColor { r: mixed.r, g: mixed.g, b: mixed.b, a: 1.0 }
+    (
+        v.style(ui.Style { bg: .Some(poraui.ink(fill)), corners: .Capsule }),
+        v.style(pt_cap_style(t.soft_foreground(role), t.font_xs, ui.FACE_MEDIUM)),
+    )
+}
+
+priv fn pt_status_index(role: poraui.core.Color) -> u64 {
+    match role {
+        .Default => 0,
+        .Accent => 1,
+        .Success => 2,
+        .Warning => 3,
+        .Danger => 4,
+    }
+}
+
+priv fn pt_elevated(t: poraui.theme.Theme, c: poraui.core.RgbaColor, radius: f32) -> ui.Style {
+    let layer = t.elevation(false)[0]
+    ui.Style {
+        bg: .Some(poraui.ink(c)),
+        radius,
+        shadow_blur: layer.blur,
+        shadow_dy: layer.y,
+        shadow_alpha: layer.opacity,
+        border: .Some(poraui.ink(poraui.for_blend(t.surface_ring(), c))),
+        border_w: t.border_width,
+    }
+}
+
+priv fn pt_col_title(table: app.Table, col: u64) -> str {
+    if col < 5 && col < table.columns.len() {
+        table.columns[col].title.clone()
+    } else {
+        "Status"
+    }
+}
+
+priv fn pt_cell_text(row: view poraui.Item, col: u64) -> view str {
+    if col == 0 {
+        return row.label
+    }
+    if col <= row.cells.len() {
+        return row.cells[col - 1]
+    }
+    ""
+}
+
+/// Renders the Profiles table matching PoraUI's visual style, with draggable header dividers.
+pub fn draw_profiles_table(mut v: ui.View<Event>, g: Gui, table: app.Table, visible_rows: u64, row_h: f32, avail_w: f32) {
+    let t: poraui.theme.Theme = g.theme
+    let c: poraui.Collection = g.tables[table_index(.Profiles)]
+    let widths: Vec<f32> = resolve_profile_widths(g.profile_widths, avail_w)
+    let tray_radius: f32 = t.capped(t.radius * 2.5)
+    let card_radius: f32 = t.capped(t.radius * 2.0)
+    let row_radius: f32 = std.f32.max(0.0, card_radius - 4.0)
+    let tray_style: ui.StyleId = v.style(ui.Style { bg: .Some(poraui.ink(t.surface_secondary)), radius: tray_radius, clip_children: true })
+    let body_card: ui.StyleId = v.style(pt_elevated(t, t.surface, card_radius))
+    let clip_style: ui.StyleId = v.style(ui.Style { clip_children: true })
+    let head_clip: ui.StyleId = v.style(ui.Style { clip_children: true })
+    let tray_pad: ui.Insets = ui.Insets { left: 4.0, right: 4.0, top: 0.0, bottom: 4.0 }
+
+    let label_plain: ui.StyleId = v.style(pt_cap_style(t.muted, t.font_xs, ui.FACE_MEDIUM))
+    let label_sort: ui.StyleId = v.style(ui.Style {
+        hover_color: .Some(poraui.ink(t.foreground)),
+        inherit_hover: true,
+        ..pt_cap_style(t.muted, t.font_xs, ui.FACE_MEDIUM)
+    })
+    let sep_style: ui.StyleId = v.style(ui.Style { bg: .Some(poraui.ink(t.separator)) })
+    let handle_active_style: ui.StyleId = v.style(ui.Style { bg: .Some(poraui.ink(t.accent)), corners: .Capsule })
+
+    let picked_bg = poraui.for_blend(t.soft(.Accent, false), t.surface)
+    let picked_hover = poraui.for_blend(t.soft(.Accent, true), t.surface)
+    let sel_detail_color = poraui.core.mix_oklab(t.muted, t.foreground, 0.35)
+    let row_normal: ui.StyleId = v.style(ui.Style {
+        radius: row_radius,
+        bg: .Some(ui.Color.clear()),
+        hover_bg: .Some(poraui.ink(t.default)),
+        pressed_bg: .Some(poraui.ink(t.hover(.Default))),
+    })
+    let row_picked: ui.StyleId = v.style(ui.Style {
+        radius: row_radius,
+        bg: .Some(poraui.ink(picked_bg)),
+        hover_bg: .Some(poraui.ink(picked_hover)),
+    })
+    let title_style: ui.StyleId = v.style(pt_cap_style(t.foreground, t.font_sm, ui.FACE_MEDIUM))
+    let title_picked: ui.StyleId = v.style(pt_cap_style(t.soft_foreground(.Accent), t.font_sm, ui.FACE_MEDIUM))
+    let detail_style: ui.StyleId = v.style(pt_cap_style(t.muted, t.font_xs, ui.FACE_REGULAR))
+    let detail_picked: ui.StyleId = v.style(pt_cap_style(sel_detail_color, t.font_xs, ui.FACE_REGULAR))
+
+    let b0 = pt_badge_style(mut v, .Default, t)
+    let b1 = pt_badge_style(mut v, .Accent, t)
+    let b2 = pt_badge_style(mut v, .Success, t)
+    let b3 = pt_badge_style(mut v, .Warning, t)
+    let b4 = pt_badge_style(mut v, .Danger, t)
+    let badge_fills: [ui.StyleId; 5] = [b0.0, b1.0, b2.0, b3.0, b4.0]
+    let badge_labels: [ui.StyleId; 5] = [b0.1, b1.1, b2.1, b3.1, b4.1]
+
+    v.col("profiles-table", ui.Box { w: .Fill, pad: tray_pad, style: tray_style }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed(40.0), pad: ui.Insets.xy(4.0, 0.0), align: .Center, style: head_clip }) { mut v =>
+            for i in 0..PROFILE_COL_COUNT {
+                let title: str = pt_col_title(table, i)
+                let sortable: bool = i < 5
+                let is_sorted: bool = table.sort_column == .Some(i)
+                let lbl: ui.StyleId = if sortable { label_sort } else { label_plain }
+                let col_w: f32 = widths[i]
+                v.row_ix(i, ui.Box {
+                    w: .Fixed(col_w),
+                    h: .Fill,
+                    pad: ui.Insets.xy(12.0, 0.0),
+                    align: .Center,
+                    justify: .SpaceBetween,
+                    gap: 4.0,
+                    style: clip_style,
+                }) { mut v =>
+                    v.text_box("heading", title, .Fill, .Fixed(t.font_xs + 4.0), lbl)
+                    v.describe_heading()
+                    if is_sorted {
+                        poraui.pora_icon(mut v, "sort", if table.sort_descending { .ChevronDown } else { .ChevronUp }, 12.0, t.muted, "")
+                    }
+                }
+                if sortable {
+                    v.on_click(Event.List { table: .Profiles, event: .Sort { column: i } })
+                    v.describe(0u8, title)
+                }
+                let handle_key: str = "resize-$i"
+                let hid: ui.Id = v.scope_id().child(handle_key)
+                let active: bool = g.drag_col == .Some(i) || v.is_hovered(hid)
+                let bar_w: f32 = if active { 2.0 } else { t.border_width }
+                let bar_h: f32 = if active { 22.0 } else { 16.0 }
+                let bar_style: ui.StyleId = if active { handle_active_style } else { sep_style }
+                let col_idx: u64 = i
+                v.row(handle_key, ui.Box { w: .Fixed(HANDLE_W), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.rect("bar", ui.Box { w: .Fixed(bar_w), h: .Fixed(bar_h), style: bar_style })
+                }
+                v.on_drag { ev => .Some(Event.ColResize { col: col_idx, kind: ev.kind, dx: ev.dx, avail_w }) }
+                v.describe(0u8, "Resize $title column")
+            }
+        }
+        v.col("surface", ui.Box { w: .Fill, pad: ui.Insets.all(4.0), style: body_card }) { mut v =>
+            let n: u64 = c.len()
+            let stride: f32 = if row_h.is_finite() { std.f32.clamp(row_h, 24.0, 256.0) } else { 38.0 }
+            let count: u64 = std.num.max(1u64, std.num.min(visible_rows, n))
+            let max_off: f32 = (n - std.num.min(n, count)).to_f32() * stride
+            let cur_offset: f32 = std.f32.clamp(c.scroll_offset(), 0.0, max_off)
+            if n == 0 {
+                v.row("empty", ui.Box { w: .Fill, h: .Fixed(count.to_f32() * stride), justify: .Center, align: .Center }) { mut v =>
+                    v.text("hint", "No results", detail_style)
+                }
+            } else {
+                let anchor: u64 = std.num.min(n, (cur_offset / stride).to_u64())
+                let first: u64 = if anchor > 0 { anchor - 1 } else { 0 }
+                let end: u64 = std.num.min(n, anchor + count + 2)
+                let list_h: f32 = count.to_f32() * stride
+                let at: ui.ListAt = ui.ListAt { first, end, anchor, top: anchor.to_f32() * stride - cur_offset, sticky: .None, count: n }
+                v.list("rows", ui.Box { w: .Fill, h: .Fixed(list_h), style: v.style(ui.Style { clip_children: true, snap_children: true }) }, at) { mut v =>
+                    for i in at.first..at.end {
+                        let .Some(source) = c.source(i) else { continue }
+                        let .Some(row) = c.item(source) else { continue }
+                        let picked: bool = c.selected.contains(row.key)
+                        let rstyle: ui.StyleId = if picked { row_picked } else { row_normal }
+                        v.row_ix(source, ui.Box { w: .Fill, h: .Fixed(stride), align: .Center, gap: HANDLE_W, style: rstyle }) { mut v =>
+                            for j in 0..PROFILE_COL_COUNT {
+                                let cell_w: f32 = widths[j]
+                                v.col_ix(j, ui.Box { w: .Fixed(cell_w), h: .Fill, pad: ui.Insets.xy(12.0, 0.0), justify: .Center, style: clip_style }) { mut v =>
+                                    if j + 1 == PROFILE_COL_COUNT && row.status is .Some(role) {
+                                        let bi: u64 = pt_status_index(role)
+                                        v.row("status", ui.Box { w: .Hug, h: .Fixed(22.0), pad: ui.Insets.xy(6.0, 0.0), align: .Center, style: badge_fills[bi] }) { mut v =>
+                                            v.text("value", pt_cell_text(row, j), badge_labels[bi])
+                                        }
+                                    } else {
+                                        let cs: ui.StyleId = if j == 0 {
+                                            if picked { title_picked } else { title_style }
+                                        } else {
+                                            if picked { detail_picked } else { detail_style }
+                                        }
+                                        let ch: f32 = if j == 0 { t.font_sm + 4.0 } else { t.font_xs + 4.0 }
+                                        v.text_box("value", pt_cell_text(row, j), .Fill, .Fixed(ch), cs)
+                                    }
+                                }
+                            }
+                        }
+                        v.on_click(Event.List { table: .Profiles, event: .Pick { index: source } })
+                        if max_off > 0.0 {
+                            v.on_input { move e =>
+                                if e.kind is .Wheel { dy, precise, .. } {
+                                    let next: f32 = std.f32.clamp(cur_offset + dy, 0.0, max_off)
+                                    if next != cur_offset {
+                                        let smooth: bool = !precise && dy.abs() <= list_h
+                                        return .Send(Event.List { table: .Profiles, event: .Scroll { offset: next, smooth } })
+                                    }
+                                }
+                                .Pass
+                            }
+                        }
+                        let flags: u8 = ui.SELECTABLE | (if picked { ui.SELECTED } else { 0u8 })
+                        v.describe(flags, row.label)
+                    }
+                }
+            }
+        }
+    }
+}

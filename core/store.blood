@@ -48,6 +48,7 @@ pub struct Library {
     pub settings: Settings = Settings {}
     pub folders: Vec<Folder> = Vec.new()
     pub profiles: Vec<ProfileInfo> = Vec.new()
+    pub profile_columns: Vec<u64> = Vec.new()
     pub next_id: u64 = 1
 }
 
